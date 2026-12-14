@@ -33,25 +33,38 @@ def week_bounds(date: dt.date) -> tuple[dt.date, dt.date]:
 WORK_CALENDAR_PATH = Path(__file__).resolve().parents[3] / "references/work-calendar-2026.json"
 
 
+def _published_year(year: int) -> tuple[set[str], set[str]]:
+    source = WORK_CALENDAR_PATH if year == 2026 else (
+        WORK_CALENDAR_PATH.parent / "reports" / f"work-calendar-{year}.json"
+    )
+    calendar = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(calendar, dict) or calendar.get("year", 2026) != year:
+        raise ValueError("missing or mismatched work calendar")
+    holidays, makeup = set(), set()
+    for key, result in (("holidays", holidays), ("makeup_workdays", makeup)):
+        values = calendar.get(key)
+        if not isinstance(values, list) or (key == "holidays" and not values):
+            raise ValueError("incomplete work calendar")
+        for value in values:
+            date = dt.date.fromisoformat(value)
+            if date.year != year or value != date.isoformat() or value in result:
+                raise ValueError("invalid calendar date")
+            result.add(value)
+    if holidays & makeup:
+        raise ValueError("calendar has conflicting dates")
+    return holidays, makeup
+
+
 def weekly_display_date(date: dt.date) -> str:
     start, end = week_bounds(date)
+    holidays, makeup = set(), set()
     try:
-        if start.year != 2026 or end.year != 2026:
-            raise ValueError("week outside published calendar")
-        calendar = json.loads(WORK_CALENDAR_PATH.read_text(encoding="utf-8"))
-        if not isinstance(calendar, dict):
-            raise ValueError("calendar must be an object")
-        for key in ("holidays", "makeup_workdays"):
-            values = calendar.get(key)
-            if not isinstance(values, list) or any(
-                not isinstance(value, str) or dt.date.fromisoformat(value).year != 2026
-                for value in values
-            ):
-                raise ValueError("invalid calendar dates")
+        for year in range(start.year, end.year + 1):
+            holiday_dates, makeup_dates = _published_year(year)
+            holidays.update(holiday_dates)
+            makeup.update(makeup_dates)
     except (OSError, ValueError, TypeError):
         raise SystemExit("周报工作日历数据不足或损坏：需要覆盖完整周期的已发布日历，请更新插件后重试。") from None
-    holidays = set(calendar["holidays"])
-    makeup = set(calendar["makeup_workdays"])
     day = end
     while day >= start:
         key = day.isoformat()
@@ -152,6 +165,14 @@ def local_report_packages(config: dict[str, str], report_type: str, identity: st
         if exclude_run_id and run_id == exclude_run_id:
             continue
         local_check = read_json_file(package_dir / "local-check.json")
+        if (
+            report_type == "weekly" and bucket == "pending"
+            and local_check.get("weekly_preview_only") is True
+            and not (package_dir / ".akbs-upload-receipt.json").exists()
+        ):
+            # Only the member weekly review entrypoint marks unsubmitted
+            # previews. Prior previews are not server revisions.
+            continue
         if (
             bucket == "pending"
             and local_check.get("status") == "FAIL"

@@ -63,6 +63,11 @@ GIT_STATUS = "On branch TVI2343R_CRB2\nYour branch is up to date with origin/TVI
     ("2026-10-12", "2026-10-16"), ("2026-06-15", "2026-06-18"),
     ("2026-09-14", "2026-09-20"), ("2026-09-28", "2026-09-30"),
     ("2026-02-16", "2026-02-22"),
+    ("2026-12-28", "2026-12-31"), ("2027-01-03", "2026-12-31"),
+    ("2027-01-05", "2027-01-08"), ("2027-01-25", "2027-01-31"),
+    ("2027-02-01", "2027-02-04"), ("2027-02-08", "2027-02-14"),
+    ("2027-05-03", "2027-05-08"), ("2027-09-20", "2027-09-26"),
+    ("2027-09-27", "2027-09-30"), ("2027-10-04", "2027-10-09"),
 ])
 def test_weekly_display_uses_packaged_work_calendar_offline(date: str, expected: str) -> None:
     assert common.weekly_display_date(dt.date.fromisoformat(date)) == expected
@@ -83,10 +88,25 @@ def test_missing_or_bad_calendar_stops_before_any_package_or_history_read(
     assert not Path(config["out_dir"]).exists()
 
 
-@pytest.mark.parametrize("date", ["2025-12-31", "2026-12-31", "2027-01-05"])
+@pytest.mark.parametrize("date", ["2025-12-31", "2027-12-31", "2028-01-05"])
 def test_weekly_calendar_does_not_guess_uncovered_years(date: str) -> None:
     with pytest.raises(SystemExit, match="工作日历数据不足"):
         common.weekly_display_date(dt.date.fromisoformat(date))
+
+
+@pytest.mark.parametrize("invalid", ["missing", "wrong_year", "conflict"])
+def test_both_calendars_required_for_cross_year_week(tmp_path: Path, monkeypatch, invalid: str) -> None:
+    calendar = tmp_path / "work-calendar-2026.json"
+    calendar.write_bytes(common.WORK_CALENDAR_PATH.read_bytes())
+    other = tmp_path / "reports" / "work-calendar-2027.json"
+    if invalid != "missing":
+        other.parent.mkdir()
+        other.write_text('{"year": 2026, "holidays": ["2026-01-01"], "makeup_workdays": []}'
+                         if invalid == "wrong_year" else
+                         '{"year": 2027, "holidays": ["2027-01-01"], "makeup_workdays": ["2027-01-01"]}')
+    monkeypatch.setattr(common, "WORK_CALENDAR_PATH", calendar)
+    with pytest.raises(SystemExit, match="工作日历数据不足"):
+        common.weekly_display_date(dt.date(2026, 12, 31))
 
 
 def test_weekly_builder_passes_resolved_date_once_without_new_network(

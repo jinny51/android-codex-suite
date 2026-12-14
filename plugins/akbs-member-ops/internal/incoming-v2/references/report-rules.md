@@ -152,89 +152,29 @@ member to confirm which dependencies remain active before weekly submission.
 Legacy keyword matches and previous-week dependencies are compatibility
 candidates only; they are never silently accepted as current weekly facts.
 
-```markdown
-# YYYYMMDD-YYYYMMDD_成员名_周报
+按周报所属周选格式。2026 年 12 月 21 日起按以下三种情况填写。12 月 20 日及以前的周报，包括以后补交和修订的，继续用原格式。 新周报先展示全文，允许成员更正后重新核对。确认提交时只交最后核对的这一版。 Codex 为每个范围绑定最近的有效历史台账。主责核对项目剩余清单，全员完成数由团队汇总时核对。
 
-周报目的：按项目汇总这一周完成多少、还剩多少、风险和依赖是什么、下周怎么收敛。周报不复述每天流水。
+成员可离线查询[首周主责、续报主责和协作模板](../../../skills/akbs-weekly-report/references/weekly-templates.md)。首次生成 Patch 或 App 周报时，先用日报与已生效历史周报形成候选。成员确认后将事实写入 [weekly-facts-contract.md](weekly-facts-contract.md) 的 `confirmed_work`。待确认草稿不可提交，同时保留已有周报实际格式及历史修订规则。
 
-## 一、本周概况
+### 本周概述
 
-### **项目名** 客户名 [客户的客户]
+项目抬头为「类型｜项目型号｜客户 → 客户的客户｜Android 版本｜产品类型」。客户的客户和产品类型选填。App 需注明应用名，版本指所属项目的 Android 版本。概述、详情和计划使用同一抬头。
 
-本周围绕 **项目名** 客户名 [客户的客户] 项目推进：简短说明本周主要处理的方向。
+- 首次参与时确认项目范围与角色。需求日期、来源由主责确认；协作只核对个人工作，技术字段只从已确认事实继承，缺失可留空。来源为 CR、TL、PM、TE 或 BSP，其中 PM、TE、BSP 可附姓名。
+- 首周主责编入本周全部首批事项，不重复记新增。续报主责按来源核对本周新增，再核对个人完成、项目剩余及重开、移出、无需修改关闭、转 BSP 和 BSP 关闭。
+- 协作概述列角色与个人完成；真实已确认的需求时间和来源可保留于结构化事实。协作只核对自己的完成和剩余，可先于主责提交。
+- 老项目首次切换时只由主责核对一次最近有效记录的总数、剩余和 BSP 跟踪。首批与累计新增无法核实时留空。
 
-- 类型：Patch / App / GMS 中选择一个
-- App 名称：仅 App 必填
-- GMS 送测类别：仅 GMS 必填，IR / MR / SMR / ESMR / EMR / LR
-- GMS 目标版本：仅 GMS 必填
-- GMS 周期/阶段：进行中时为自测或送测；结束后阶段为空
-- GMS 自测：累计轮次 + 最新结果
-- GMS 送测：累计次数 + 最新结果
-- 项目角色：主责 / 协作 中选择一个
-- 需求时间：2026-06-18
-- 需求来源：CR / TL / PM / TE / BSP 中选择一个
-- 本周变化：新增 2 项（需求 2）、转 BSP 2 项（Bug 2）（仅主责确认）
-- 共 18 项：需求 6、移植 4、Bug 8（主责显示，协作省略）
-- 本周完成 5 项：需求 2、移植 2、Bug 1
-- 当前剩余 3 项：需求 1、移植 2
-- BSP 跟踪 2 项：Bug 2
+### 项目详情和计划
 
-`需求`表示团队以前没有做过的客户需求，`移植`表示复用或移植团队以前做过的
-客户需求，`Bug`表示缺陷处理。不要保留`定制`父分类。Bug 修复补丁的移植仍计
-`Bug`。`BSP`是责任状态，不是事项类型；转 BSP 后保留原需求/移植/Bug 分类，
-从 Android 当前剩余中扣除并单独跟踪，不得作为本周完成项。
-旧`定制`计数不能自动拆分，必须由成员确认。正数计数行至少包含一项`需求`、
-`移植`或`Bug`，为 0 的分类省略，行总数必须等于分类之和。
+按完成事项、剩余事项、重点说明及风险 / 依赖组织详情。成员分别写个人完成，项目剩余由主责确认。团队收齐后核对全员完成，避免按每个人重复计算项目剩余。有剩余事项时先整理同范围已记录的下一步，由成员核对，缺少依据再问。无剩余且没有下周动作时使用空数组。
 
-新项目初始总量及后续新增、重新打开、无需修改关闭、移出、转 BSP 和 BSP 关闭
-只能由主责确认。协作只填写个人完成和个人剩余；发现文档外事项时先标记待主责
-确认，不得自行修改项目总量。Codex 为每个范围绑定最近的有效历史台账并计算总量和剩余；
-显式事实使用同一基线。主责在机器台账中同时确认项目全员本周完成量，
-管理端必须再与主责、协作各自完成量之和核对；成员 Markdown 仍只显示个人完成量。
+### 计数和其他类别
 
-以上分类只用于 `Patch`。`App` 使用独立的简单计数，不填写需求、移植、Bug
-或 BSP 分类：主责填写`共 N 项`，所有成员填写`本周完成 N 项`和`当前剩余 N 项`。
-
-多项目时，在“本周概况”下按项目重复上述块；不要使用“总盘子”这类说法，也不要用大表格堆字段。
-
-结构化 `projects[]` 按统计对象唯一：Patch 使用“项目 + 直接客户 + Patch”，App
-使用“项目 + 直接客户 + App + App 名称”，GMS 使用“项目 + 直接客户 + GMS +
-送测类别 + 目标版本”。同一正式项目可以有一个 Patch、多个不同 App，以及独立的
-IR/MR/SMR 等 GMS 范围。GMS 自测轮次与正式送测次数独立累计；送测前最新自测必须
-通过，退回后回到自测。问题与修复仍写普通工作项，不新增处理周期或问题子系统。
-
-无项目文档写入 `documents[]/Doc` 并使用 `document_name`；其他无项目工作写入
-`standalone_work[]/Other` 并使用 `work_name`。二者不填写项目、客户、项目角色、
-需求时间、需求来源或项目总量，并使用简单的
-本周完成/当前剩余计数，并沿用完成详情、剩余详情、重点说明、风险/依赖和下周计划。
-GMS、Doc、Other 数量不得并入 Patch/App 项目需求统计。
-
-## 二、项目详情
-
-### **项目编号** 客户名称 [客户的客户]
-
-#### 1. 本周完成
-
-列出本周已完成事项。
-
-#### 2. 当前剩余
-
-列出当前剩余事项。
-
-#### 3. 重点说明
-
-说明项目外部消息、范围变化或本周攻克的关键难点；没有则写“无”。
-
-#### 4. 风险 / 依赖
-
-风险：超过 3 天无进展的事项；没有则写“无超过 3 天无进展事项。”
-依赖：依赖外部推进的事项；没有则写“无外部依赖事项。”
-
-## 三、下周计划
-
-按项目说明下周优先处理什么、剩余问题预计哪周完成。
-没有下周动作的项目不在本节生成项目块，禁止用“无”或“暂无”占位。
-```
+- Patch 按需求、移植和 Bug 计数，移植 Bug 修复仍记 Bug。旧「定制」计数不自动拆分。转 BSP 保留原分类，由 Android 剩余扣除并单独跟踪，重新打开的事项只增加剩余。
+- App 使用独立的简单计数，不并入 Patch。相同型号、版本、客户链和产品下，Patch、每个 App 及每个 GMS 送测类别和目标组合各为一个范围。
+- GMS 保留送测类别 IR / MR / SMR / ESMR / EMR / LR、目标版本、周期与阶段、自测轮次和结果、正式送测次数和结果。送测前自测必须通过，送测退回后回到自测，两种计数独立。
+- 无项目 Doc 写入 `documents[]/Doc`，使用 `document_name`。其他无项目工作写入 `standalone_work[]/Other`，使用 `work_name`。GMS、Doc、Other 的数量与 Patch/App 独立。
 
 Markdown 中项目名在所有出现位置都加粗，包括标题、概况正文、完成项、剩余项、
 风险、依赖和计划；只加粗项目名，不连带客户或客户的客户。该规则只作用于
@@ -301,6 +241,7 @@ Report card fields are authoritative:
 - Daily today project rows contain `project/project_version/customer/[downstream_customer]/[product_variant]/work_type/[app_name]/[gms_release_type/gms_target/gms_cycle_status/gms_current_stage/gms_self_test_round/gms_self_test_result/gms_submission_count/gms_submission_result]/today_topic/current_result/work_items/key_points/dependencies`; every work item contains `name/did/how/result/status` and status is one of `已完成/处理中/待验证/阻塞`.
 - Daily `tomorrow_plan` contains parallel project, document, and standalone arrays. Plan rows carry only scope identity plus `plan_items[]`; tomorrow-only scopes never count as today progress or weekly progress.
 - Weekly project rows contain `project/project_version/customer/[downstream_customer]/[product_variant]/work_type/[app_name]/[GMS progress fields]/project_role/week_summary/requirement_date/requirement_source/[requirement_structure/work_total]/completed_this_week/remaining/completed_items/remaining_items/key_points/risks/dependencies/next_week_plan`.
+- New Patch/App rows add `weekly_tracking` for confirmed roles, project changes and addition sources. The existing v2 ledger and count fields remain the intake contract.
 - Daily and weekly non-project Doc rows live in `documents[]` and use `document_name`; non-project Other rows live in `standalone_work[]` and use `work_name`. GMS never lives outside `projects[]`.
 - The current read model does not emit `display_title`, `ui_card`, `one_line_summary`, `project_ledgers`, `weekly_progress_summary`, or `weekly_detail_sections`.
 

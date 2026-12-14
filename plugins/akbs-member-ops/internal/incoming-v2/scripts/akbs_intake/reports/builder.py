@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from akbs_intake.config import expanded_path, local_now, require_config, require_safe_artifact_path, synthetic_mode
-from akbs_intake.io_utils import materials_rel, write_json
+from akbs_intake.io_utils import materials_rel, read_json_file, write_json
 from akbs_intake.report_sessions import SessionWork, synthetic_sessions
 from akbs_intake.session_privacy import require_report_session_consent, session_evidence_payload
 from akbs_intake.reports.common import ensure_report_date_allowed, ensure_report_not_duplicate, report_dates, report_identity, weekly_display_date, ymd
@@ -27,6 +27,8 @@ from akbs_intake.reports.session_summary import (
 )
 from akbs_intake.reports import weekly_facts as weekly_facts_module
 from akbs_intake.reports.weekly_facts import build_weekly_facts, project_rows_to_items
+from akbs_intake.reports.weekly_ledger import ledger_scope_label
+from akbs_intake.reports.weekly_roles import uses_role_template
 from akbs_intake.reports.scope import report_customer_contexts_from_rows
 from akbs_intake.search_usage import search_usage_payload
 from akbs_intake.patch.assets import PatchInfo
@@ -104,6 +106,35 @@ def incoming_report_manifest(
         manifest["files"]["evidence"].append(session_evidence_path)
     return manifest
 
+def validate_weekly_revision(replacement: dict[str, str], week_key: str) -> None:
+    package_dir = replacement.get("path")
+    if not package_dir:
+        raise SystemExit("找不到当前有效周报，无法确定修订格式。")
+    path = Path(package_dir) / materials_rel("display", "report_view.json")
+    view = weekly_facts_module.unwrap_report_view(read_json_file(path))
+    projects = view.get("projects")
+    if (
+        view.get("report_type") != "weekly"
+        or view.get("week_range") != week_key
+        or replacement.get("week_range") != week_key
+        or not isinstance(projects, list)
+        or any(not isinstance(row, dict) for row in projects)
+    ):
+        raise SystemExit("无法识别当前有效周报的项目格式，请核对原报告后再修订。")
+
+
+def weekly_confirmation_gaps(projects: list[dict[str, Any]], *, role_week: bool) -> set[str]:
+    gaps: set[str] = set()
+    for row in projects:
+        if row.get("work_type") not in {"Patch", "App"}:
+            continue
+        if role_week != ("weekly_tracking" in row):
+            field = ("confirmed_work（请核对本周工作清单）" if role_week else
+                     "legacy_weekly_format（该周沿用旧模板，请按原格式补交或修订）")
+            gaps.add(f"{ledger_scope_label(row)}.{field}")
+    return gaps
+
+
 def build_report_package(
     report_type: str,
     date: dt.date,
@@ -115,6 +146,7 @@ def build_report_package(
     weekly_facts_path: str = "",
     *,
     ledger_history_period: str = "",
+    require_weekly_confirmation: bool = False,
     incoming_schema_version: str,
     validate_package_fn: ValidatePackage,
     write_package_source_fn: WritePackageSource,
@@ -163,6 +195,11 @@ def build_report_package(
             run_id,
             replace_report_run_id,
         )
+    replacement = next((item for item in report_duplicates if item["run_id"] == replace_report_run_id), {})
+    member_weekly = report_type == "weekly" and require_weekly_confirmation and not is_synthetic
+    if member_weekly and replace_report_run_id:
+        validate_weekly_revision(replacement, week_key)
+    role_week = member_weekly and uses_role_template(week_key)
     if not use_sessions:
         sessions, patches = [], []
     elif is_synthetic:
@@ -236,8 +273,14 @@ def build_report_package(
             project_customers=project_customers,
             history=weekly_history,
             ledger_history_period=ledger_history_period,
+            role_drafts=role_week,
         )
         weekly_projects = weekly_facts.projects
+        if member_weekly:
+            weekly_facts.evidence["missing_fields"] = sorted(
+                set(weekly_facts.evidence["missing_fields"])
+                | weekly_confirmation_gaps(weekly_projects, role_week=role_week)
+            )
         weekly_documents = weekly_facts.documents
         weekly_standalone_work = weekly_facts.standalone_work
         if weekly_projects:
@@ -411,7 +454,6 @@ def build_report_package(
         session_evidence_path,
     )
     if report_type in {"daily", "weekly"} and replace_report_run_id:
-        replacement = next((item for item in report_duplicates if item["run_id"] == replace_report_run_id), {})
         manifest["report_submission_intent"] = "revision"
         manifest["replacement_for_run_id"] = replace_report_run_id
         manifest["supersedes"] = {

@@ -34,6 +34,10 @@ from .scope import (
     PROJECT_WORK_TYPES, normalize_project_android_version, product_variant, product_variant_fields,
     project_version, report_scope_key, report_scope_customer_context,
 )
+from .weekly_roles import (
+    confirmed_baseline, expand_confirmed_work, is_confirmed_collaborator, lookup_row,
+    valid_requirement_date,
+)
 from .weekly_ledger import (
     BUSINESS_COUNT_KEYS,
     LEDGER_CHANGE_KEYS,
@@ -143,10 +147,17 @@ def weekly_summary(value: Any, completed_items: list[str], remaining_items: list
     explicit = clean_text(value)
     if explicit and explicit not in MISSING_VALUES:
         return explicit
-    if completed_items:
-        return "本周完成" + "、".join(completed_items[:3]) + ("等事项。" if len(completed_items) > 3 else "。")
-    if remaining_items:
-        return "本周持续推进" + "、".join(remaining_items[:3]) + ("等事项。" if len(remaining_items) > 3 else "。")
+    items = completed_items or remaining_items
+    if items:
+        label = "本周完成" if completed_items else "本周持续推进"
+        summary = "、".join(item.rstrip("。；，、; ") for item in items[:3])
+        if not completed_items and summary.startswith(("完成", "已完成", "本周完成")):
+            label = "待处理："
+        elif summary.startswith("本周"):
+            label = ""
+        elif summary.startswith(("完成", "已完成", "持续推进")):
+            label = "本周"
+        return label + summary + ("等事项。" if len(items) > 3 else "。")
     return "本周无新增处理事项。"
 
 
@@ -266,7 +277,36 @@ def item_key(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9\u4e00-\u9fff]+", "", text).lower()
 
 
+_ISSUE_WIDTH = str.maketrans("＃０１２３４５６７８９［］", "#0123456789[]")
+_ISSUE_TOKEN = re.compile(
+    r"[\[【](#[0-9]+|[A-Za-z][A-Za-z0-9]*-[0-9]+)[\]】]|#[0-9]+"
+)
+
+
+def explicit_issue_id(text: str) -> str:
+    """Only a single unambiguous issue number at either edge is an identity."""
+    value = " ".join(text.split()).translate(_ISSUE_WIDTH).rstrip(" 。．.，,；;！!？?、…")
+    matches = list(_ISSUE_TOKEN.finditer(value))
+    if len(matches) != 1:
+        return ""
+    match = matches[0]
+    if match.start() and match.end() != len(value):
+        return ""
+    if match[1]:
+        return match[1].upper()
+    other = value[:match.start()][-1:] or value[match.end():][:1]
+    if other and not re.fullmatch(r"[\s:：、，,；;\u4e00-\u9fff]", other):
+        return ""
+    return match[0]
+
+
 def same_item(left: str, right: str) -> bool:
+    left_id, right_id = explicit_issue_id(left), explicit_issue_id(right)
+    if left_id or right_id:
+        return left_id == right_id
+    # Don't use substring matching for ambiguous or multi-issue notes.
+    if any(_ISSUE_TOKEN.search(value.translate(_ISSUE_WIDTH)) for value in (left, right)):
+        return " ".join(left.split()) == " ".join(right.split())
     a = item_key(left)
     b = item_key(right)
     if not a or not b:
@@ -491,6 +531,7 @@ def _weekly_project_row(value: dict[str, Any]) -> dict[str, Any]:
     raw_remaining = value.get("remaining_counts", value.get("remaining"))
     work_type = clean_text(value.get("work_type") or value.get("type"), "需成员确认")
     ledger = normalize_weekly_ledger(value.get("ledger"), work_type)
+    requirement_default = "" if is_confirmed_collaborator(value) else "需成员确认"
     raw_work_total = value.get("work_total")
     completed_items = clean_list(value.get("completed_items"))
     remaining_items = clean_list(value.get("remaining_items"))
@@ -506,8 +547,8 @@ def _weekly_project_row(value: dict[str, Any]) -> dict[str, Any]:
         "current_stage": clean_text(value.get("current_stage")),
         "project_role": clean_text(value.get("project_role"), "需成员确认"),
         "week_summary": weekly_summary(value.get("week_summary"), completed_items, remaining_items),
-        "requirement_date": clean_text(value.get("requirement_date") or value.get("received_date"), "需成员确认"),
-        "requirement_source": clean_text(value.get("requirement_source") or value.get("source"), "需成员确认"),
+        "requirement_date": clean_text(value.get("requirement_date") or value.get("received_date"), requirement_default),
+        "requirement_source": clean_text(value.get("requirement_source") or value.get("source"), requirement_default),
         "requirement_structure_present": count_field_present(raw_structure),
         "requirement_structure_counts": normalize_counts(raw_structure),
         "work_total_present": scalar_count_present(raw_work_total),
@@ -517,6 +558,7 @@ def _weekly_project_row(value: dict[str, Any]) -> dict[str, Any]:
         "completed_this_week_total": normalize_scalar_count(raw_completed),
         "remaining_total": normalize_scalar_count(raw_remaining),
         "ledger_present": isinstance(value.get("ledger"), dict),
+        **({"weekly_tracking": value["weekly_tracking"]} if "weekly_tracking" in value else {}),
         "ledger": ledger,
         "bsp_pending_counts": ledger["bsp_pending"],
         "legacy_custom_counts": {
@@ -676,10 +718,45 @@ def load_explicit_facts(
     errors: list[str] = []
     seen_scopes: dict[tuple[str, ...], int] = {}
     claimed_previous_scopes: set[tuple[str, ...]] = set()
+    # Both matching passes must see the same complete set of claims, even
+    # when a new product appears before the continuation in the input.
+    lookups = []
+    for item in projects:
+        try:
+            lookups.append(lookup_row(item) if isinstance(item, dict) else item)
+        except ValueError as error:
+            raise SystemExit(f"weekly facts 校验失败: {ledger_scope_label(item)} {error}") from error
     for index, item in enumerate(projects):
         if not isinstance(item, dict):
             errors.append(f"projects[{index}] 必须是对象")
             continue
+        confirmed = "confirmed_work" in item
+        if "weekly_tracking" in item:
+            errors.append(f"projects[{index}].weekly_tracking 由系统生成")
+            continue
+        if confirmed:
+            if schema != WEEKLY_FACTS_SCHEMA:
+                errors.append(f"projects[{index}].confirmed_work 仅用于 {WEEKLY_FACTS_SCHEMA}")
+                continue
+            history = previous_projects or {}
+            project = weekly_scope_identity(item)[0]
+            lookup = lookups[index]
+            previous, ambiguous = matching_previous_scope(lookup, history, lookups, confirmed_legacy=True)
+            if previous is None and extra_previous_projects:
+                older = extra_previous_projects()
+                combined = {project: [*history.get(project, []), *older.get(project, [])]}
+                previous, ambiguous = matching_previous_scope(lookup, combined, lookups, confirmed_legacy=True)
+            if ambiguous:
+                errors.append(f"{ledger_scope_label(item)} 请确认原周报、产品和版本，无法唯一续报")
+                continue
+            if previous and not item.get("project_role"):
+                item = {**item, "project_role": previous["project_role"]}
+            try:
+                confirmed_previous = confirmed_baseline(item, previous)
+                item = expand_confirmed_work(item, confirmed_previous)
+            except ValueError as error:
+                errors.append(f"{ledger_scope_label(item)} {error}")
+                continue
         raw_project = clean_text(item.get("project"))
         project = find_company_project(raw_project) or f"projects[{index}]"
         if project.startswith("projects["):
@@ -692,7 +769,11 @@ def load_explicit_facts(
             errors.append(f"projects[{index}].product_variant 如提供则必须是字符串")
         if not normalize_project_android_version(project_version(item)):
             errors.append(f"projects[{index}].project_version 必须填写项目 Android 版本（如 A16）")
-        for field in ("customer", "work_type", "project_role", "requirement_date", "requirement_source"):
+        optional_collaborator_metadata = is_confirmed_collaborator(item)
+        required_fields = ("customer", "work_type", "project_role")
+        if not optional_collaborator_metadata:
+            required_fields += ("requirement_date", "requirement_source")
+        for field in required_fields:
             if clean_text(item.get(field)) in MISSING_VALUES:
                 errors.append(f"{project}.{field} 必须提供")
         customer = clean_text(item.get("customer"))
@@ -739,18 +820,15 @@ def load_explicit_facts(
                 )
             else:
                 seen_scopes[scope] = index
-        requirement_date = clean_text(item.get("requirement_date"))
-        try:
-            valid_requirement_date = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", requirement_date))
-            if valid_requirement_date:
-                dt.date.fromisoformat(requirement_date)
-        except ValueError:
-            valid_requirement_date = False
-        if not valid_requirement_date:
+        if ("requirement_date" in item or not optional_collaborator_metadata) and not valid_requirement_date(
+            clean_text(item.get("requirement_date"))
+        ):
             errors.append(f"{project}.requirement_date 必须是 YYYY-MM-DD")
         if item.get("project_role") not in ALLOWED_PROJECT_ROLES:
             errors.append(f"{project}.project_role 只能是主责或协作")
-        if item.get("requirement_source") not in ALLOWED_SOURCES:
+        if ("requirement_source" in item or not optional_collaborator_metadata) and item.get(
+            "requirement_source"
+        ) not in ALLOWED_SOURCES:
             errors.append(f"{project}.requirement_source 只能是 CR、TL、PM、TE 或 BSP")
         if "下周继续" in clean_text(item.get("week_summary")):
             errors.append(f"{project}.week_summary 不得用下周计划代替本周进展")
@@ -835,12 +913,16 @@ def load_explicit_facts(
         if remaining_total > 0 and not remaining_items:
             errors.append(f"{project}.remaining_items 当前剩余大于 0 时必须提供")
         if remaining_total > 0 and not clean_list(item.get("next_week_plan")):
-            errors.append(f"{project}.next_week_plan 当前有剩余时必须提供")
+            errors.append(f"{project}.next_week_plan 还有剩余事项，请核对已有安排或补充下一步")
         normalized_row = _weekly_project_row(item)
+        if confirmed and not completed_items and remaining_items and clean_text(item.get("week_summary")) in MISSING_VALUES:
+            # The lead confirms project-wide backlog even when the member
+            # did not work on every remaining item this week.
+            normalized_row["week_summary"] = f"仍有 {len(remaining_items)} 项待处理。"
         history = previous_projects or {}
         confirmed_legacy = schema == WEEKLY_FACTS_SCHEMA
         previous, previous_ambiguous = matching_previous_scope(
-            normalized_row, history, projects, confirmed_legacy=confirmed_legacy,
+            normalized_row, history, lookups, confirmed_legacy=confirmed_legacy,
         )
         if work_type in {"Patch", "App"} and previous is None and extra_previous_projects:
             reference = normalized_row["ledger"]["baseline_week_range"]
@@ -852,7 +934,7 @@ def load_explicit_facts(
                 extra = extra_previous_projects()
                 combined = {project: [*history.get(project, []), *extra.get(project, [])]}
                 previous, previous_ambiguous = matching_previous_scope(
-                    normalized_row, combined, projects, confirmed_legacy=confirmed_legacy,
+                    normalized_row, combined, lookups, confirmed_legacy=confirmed_legacy,
                 )
         if previous is not None and work_type in {"Patch", "App"}:
             previous_scope = weekly_scope_identity(previous)
@@ -866,7 +948,7 @@ def load_explicit_facts(
             validate_v5_project_ledger(
                 item,
                 normalized_row,
-                previous,
+                confirmed_previous if confirmed else previous,
                 previous_ambiguous=previous_ambiguous,
                 errors=errors,
             )
@@ -1102,6 +1184,10 @@ def _previous_week_projects(items: list[dict[str, Any]]) -> dict[str, list[dict[
             if not isinstance(raw_project, dict):
                 continue
             row = _weekly_project_row(raw_project)
+            # A legacy scalar may lack a Bug/requirement split. Preserve
+            # the follow-up for review without inventing a classification.
+            if row["work_type"] == "Patch" and normalize_scalar_count(raw_project.get("remaining")):
+                row["_legacy_remaining"] = True
             project = find_company_project(row["project"])
             if project:
                 row["project"] = project
@@ -1151,6 +1237,47 @@ def _previous_week_standalone_work(items: list[dict[str, Any]]) -> dict[str, dic
             if name:
                 result[name] = row
     return result
+
+
+def _project_independent_work(items: list[dict], alias: str) -> list[dict]:
+    """Read identity-bound profile markers without changing signed input views."""
+    result = []
+    for item in items:
+        view = report_item_view(item)
+        owners = {clean_text(source.get("member_alias")).casefold() for source in (item, view)} - {""}
+        if not alias or owners != {alias.casefold()}:
+            result.append(item)
+            continue
+
+        def independent_camera(row: dict) -> bool:
+            policy = row.get("independent_reporting") or view.get("member_reporting")
+            if (row.get("work_type") != "Patch" or not isinstance(policy, dict)
+                    or policy.get("profile_id") != "independent-gms-camera"
+                    or policy.get("numeric_scope") != "independent"):
+                return False
+            return any(re.search(r"camera[\s_-]*(?:tun(?:e|ing)|调优)|摄像头调优", clean_text(row.get(k)), re.I)
+                       for k in ("work_name", "today_topic", "week_summary"))
+
+        projects = view.get("projects")
+        if not isinstance(projects, list):
+            result.append(item)
+            continue
+        rows = [dict(row, work_type="Other") if isinstance(row, dict) and independent_camera(row)
+                else row for row in projects]
+        result.append({**item, "standard_view": {**view, "projects": rows}})
+    return result
+
+
+def _has_backlog(prior: dict[str, Any]) -> bool:
+    # A named BSP follow-up and an active GMS cycle outlive Android's own
+    # queue. A future plan by itself does not prove an open assignment.
+    return bool(
+        any(item.rstrip("。") not in EMPTY_ITEM_VALUES for item in clean_list(prior.get("remaining_items")))
+        or prior.get("remaining_total") or prior.get("remaining") or prior.get("_legacy_remaining")
+        or count_total(normalize_counts(prior.get("bsp_pending_counts")))
+        or (prior.get("legacy_custom_counts") or {}).get("remaining")
+        or prior.get("gms_cycle_status") == "active"
+    )
 
 
 def _history_document_row(
@@ -1230,9 +1357,13 @@ def _history_project_row(
     *,
     period_start: dt.date,
     as_of: dt.date,
+    role_draft: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     prior = dict(previous or {})
     work_type = clean_text(prior.get("work_type"), "需成员确认")
+    carry_only = role_draft and not daily_records and bool(previous)
+    role_draft = role_draft and work_type in {"Patch", "App"}
+    needs_origin = not role_draft or prior.get("project_role") == "主责"
     latest_gms_fields: dict[str, Any] = {}
     if work_type == "GMS":
         latest_gms = next(
@@ -1343,7 +1474,7 @@ def _history_project_row(
         daily_identity.get("downstream_customer")
         if "downstream_customer" in daily_identity else prior.get("downstream_customer")
     )
-    summary = weekly_summary("", completed_items, current_remaining)
+    summary = "上周结转，本周暂无处理记录。" if carry_only else weekly_summary("", completed_items, current_remaining)
     blocked = [record["text"] for record in daily_records if re.search(r"阻塞|失败|等待|依赖", record.get("progress", ""))]
     risks = clean_list(prior.get("risks"))
     for item in blocked:
@@ -1357,21 +1488,38 @@ def _history_project_row(
                 recorded_dates.append(dt.date.fromisoformat(record.get("date", "")))
             except ValueError:
                 continue
+        if carry_only or (role_draft and not recorded_dates):
+            # The last day of the old week is not a known date of activity.
+            continue
         last_progress = max(recorded_dates) if recorded_dates else period_start - dt.timedelta(days=1)
         if (as_of - last_progress).days > 3:
             add_unique(risks, f"超过 3 天无进展：{item}（最后记录 {last_progress.isoformat()}）")
     scope_row = {**scope_row, "customer": customer, "downstream_customer": downstream_customer}
     attention = daily_scope_attention(daily_meta, scope_row)
     key_points = clean_list(attention.get("key_points"))
+    if carry_only:
+        add_unique(key_points, summary)
+        if (role_draft and current_remaining and not row_count(prior, "remaining_counts")
+                and not prior.get("_legacy_remaining")
+                and not count_total(normalize_counts(prior.get("bsp_pending_counts")))):
+            add_unique(key_points, "上周剩余数为 0，但详情仍有未完成事项，请确认是否已处理。")
     dependencies = clean_list(prior.get("dependencies"))
     for item in clean_list(attention.get("dependencies")):
         add_unique(dependencies, item)
     for record in daily_records:
         if re.search(r"依赖|等待|客户确认|外部|第三方|\bBSP\b|测试反馈", f"{record['text']} {record.get('progress', '')}", re.IGNORECASE):
             add_unique(dependencies, record["text"])
-    plans = daily_scope_plan(daily_meta, scope_row) or clean_list(prior.get("next_week_plan"))
-    if not plans and current_remaining:
-        plans = ["继续推进：" + "、".join(current_remaining[:3])]
+    plans = daily_scope_plan(daily_meta, scope_row)
+    prior_plans = clean_list(prior.get("next_week_plan"))
+    if role_draft:
+        # Historical plans are suggestions only while the same backlog is
+        # still open and no newer work was recorded. Never submit a draft.
+        if not plans and prior_remaining and not daily_records:
+            plans = [item for item in prior_plans if not item.startswith("继续推进：")]
+    else:
+        plans = plans or prior_plans
+        if not plans and current_remaining:
+            plans = ["继续推进：" + "、".join(current_remaining[:3])]
 
     row = {
         "project": project,
@@ -1405,10 +1553,20 @@ def _history_project_row(
         "_dependency_review_candidates": list(dependencies),
     }
     row.update(latest_gms_fields)
+    if role_draft:
+        row["weekly_role_draft"] = True
+        if not needs_origin:
+            if not valid_requirement_date(row["requirement_date"]):
+                row.pop("requirement_date")
+            if row["requirement_source"] not in ALLOWED_SOURCES:
+                row.pop("requirement_source")
     missing: list[str] = []
     if not normalize_project_android_version(project_version(row)):
         missing.append(f"{project}.project_version")
-    for field in ("customer", "work_type", "project_role", "requirement_date", "requirement_source"):
+    required = ("customer", "work_type", "project_role")
+    if needs_origin:
+        required += ("requirement_date", "requirement_source")
+    for field in required:
         if clean_text(row.get(field)) in MISSING_VALUES or clean_text(row.get(field)).startswith("需成员补充"):
             missing.append(f"{project}.{field}")
     if row["work_type"] not in PROJECT_WORK_TYPES:
@@ -1426,7 +1584,7 @@ def _history_project_row(
                 missing.append(f"{project}.{field}")
     if row["project_role"] not in ALLOWED_PROJECT_ROLES:
         missing.append(f"{project}.project_role")
-    if row["requirement_source"] not in ALLOWED_SOURCES:
+    if needs_origin and row["requirement_source"] not in ALLOWED_SOURCES:
         missing.append(f"{project}.requirement_source")
     if row["project_role"] == "主责":
         if row["work_type"] == "App" and not row["work_total_present"]:
@@ -1444,7 +1602,7 @@ def _history_project_row(
         missing.append(f"{project}.next_week_plan")
     if previous and row_count(prior, "remaining_counts") > len(prior_remaining) and daily_records:
         missing.append(f"{project}.remaining_item_identity")
-    if unmatched_existing_scope:
+    if unmatched_existing_scope and needs_origin:
         missing.append(f"{project}.scope_change_classification")
     if dependencies:
         scope = clean_text(row.get("work_type"), "unknown")
@@ -1458,7 +1616,11 @@ def _project_missing_fields(row: dict[str, Any]) -> list[str]:
     missing: list[str] = []
     if not normalize_project_android_version(project_version(row)):
         missing.append(f"{project}.project_version")
-    for field in ("customer", "work_type", "project_role", "requirement_date", "requirement_source"):
+    optional_collaborator_metadata = is_confirmed_collaborator(row)
+    required_fields = ("customer", "work_type", "project_role")
+    if not optional_collaborator_metadata:
+        required_fields += ("requirement_date", "requirement_source")
+    for field in required_fields:
         value = clean_text(row.get(field))
         if value in MISSING_VALUES or value.startswith("需成员补充"):
             missing.append(f"{project}.{field}")
@@ -1477,7 +1639,9 @@ def _project_missing_fields(row: dict[str, Any]) -> list[str]:
                 missing.append(f"{project}.{field}")
     if row.get("project_role") not in ALLOWED_PROJECT_ROLES:
         missing.append(f"{project}.project_role")
-    if row.get("requirement_source") not in ALLOWED_SOURCES:
+    if (row.get("requirement_source") or not optional_collaborator_metadata) and row.get(
+        "requirement_source"
+    ) not in ALLOWED_SOURCES:
         missing.append(f"{project}.requirement_source")
     if row.get("project_role") == "主责":
         if row.get("work_type") == "App" and not row.get("work_total_present"):
@@ -1524,10 +1688,7 @@ def _session_fallback_projects(
             else:
                 remaining_counts[category] += 1
                 add_unique(remaining_items, description)
-        if completed_items:
-            summary = "本周完成" + "、".join(completed_items[:3]) + ("等事项。" if len(completed_items) > 3 else "。")
-        else:
-            summary = "本周持续推进" + "、".join(remaining_items[:3]) + ("等事项。" if len(remaining_items) > 3 else "。")
+        summary = weekly_summary("", completed_items, remaining_items)
         customer_context = report_customer_context_for_project(project, project_customers)
         row = {
             "project": project,
@@ -1703,6 +1864,7 @@ def build_weekly_facts(
     project_customers: dict[str, Any] | None = None,
     history: tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None = None,
     ledger_history_period: str = "",
+    role_drafts: bool = False,
 ) -> WeeklyFactsResult:
     missing_fields: list[str] = []
     extra_weeks = _ledger_history_weeks(ledger_history_period, start)
@@ -1754,6 +1916,10 @@ def build_weekly_facts(
         daily_items, weekly_items, provenance = history if history is not None else load_history(config, start, end)
         provenance = dict(provenance)
         as_of = min(end, local_now(config).date())
+        if role_drafts:
+            alias = clean_text(config.get("member_alias"))
+            daily_items = _project_independent_work(daily_items, alias)
+            weekly_items = _project_independent_work(weekly_items, alias)
         daily_meta, daily_records = _daily_project_records(daily_items)
         history_projects = _previous_week_projects(weekly_items)
         previous_key = _week_key(start - dt.timedelta(weeks=1))
@@ -1876,6 +2042,10 @@ def build_weekly_facts(
                     prior_rows.append(row)
                 records_by_scope, ambiguous_scope = assign_daily_records_to_scopes(prior_rows, records)
             for prior, scope_records in zip(prior_rows, records_by_scope):
+                # Match first so a closed scope receiving fresh daily work
+                # retains its identity and previously confirmed total.
+                if role_drafts and prior and not scope_records and not _has_backlog(prior):
+                    continue
                 if prior and (key := clean_text(prior.get("_package_key"))):
                     selected_package_keys.add(key)
                 row, project_missing = _history_project_row(
@@ -1885,6 +2055,7 @@ def build_weekly_facts(
                     scope_records,
                     period_start=start,
                     as_of=as_of,
+                    role_draft=role_drafts,
                 )
                 projects.append(row)
                 missing_fields.extend(project_missing)
@@ -1898,6 +2069,8 @@ def build_weekly_facts(
                 daily_document_records.get(document_name, []),
             )
             for document_name in sorted(set(previous_documents) | set(daily_document_records))
+            if not role_drafts or daily_document_records.get(document_name)
+            or _has_backlog(previous_documents.get(document_name, {}))
         ]
         standalone_work = [
             _history_standalone_row(
@@ -1907,8 +2080,21 @@ def build_weekly_facts(
                 daily_standalone_records.get(work_name, []),
             )
             for work_name in sorted(set(previous_standalone_work) | set(daily_standalone_records))
+            if not role_drafts or daily_standalone_records.get(work_name)
+            or _has_backlog(previous_standalone_work.get(work_name, {}))
         ]
-    if not projects and not documents and not standalone_work:
+        if role_drafts:
+            for row in documents + standalone_work:
+                records = (daily_document_records.get(row["document_name"]) if "document_name" in row
+                           else daily_standalone_records.get(row["work_name"]))
+                if not records:
+                    row["week_summary"] = "上周结转，本周暂无处理记录。"
+                    row["key_points"] = [row["week_summary"]]
+    if role_drafts and not (projects or documents or standalone_work or fallback_items):
+        # A week of closed historical rows is not a source of current work.
+        # Keep the actual source and ask for facts rather than a fabricated row.
+        missing_fields.append("本周未找到实际工作记录，请核对本周日报或补充实际工作")
+    elif not projects and not documents and not standalone_work:
         projects, fallback_missing = _session_fallback_projects(
             start,
             fallback_items or {},

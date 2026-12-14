@@ -13,7 +13,6 @@ if OPS_PLUGIN_LIB.is_dir() and str(OPS_PLUGIN_LIB) not in sys.path:
     sys.path.insert(0, str(OPS_PLUGIN_LIB))
 
 from akbs_member_ops.http_client import HttpClientFailure, request_json_with_metadata
-from akbs_member_ops.knowledge_rules import canonical_company_project
 try:
     from .config import (
         submission_api_base_url,
@@ -24,11 +23,9 @@ try:
         require_current_patch_contract,
         validate_success_response,
     )
-    from .io_utils import read_optional_json_object, read_referenced_json, write_json
-    from .reports.daily_facts import DAILY_FACT_SOURCES_SCHEMA
-    from .reports.scope import normalize_project_android_version
-    from .reports.weekly_facts import WEEKLY_FACT_SOURCES_SCHEMA
+    from .io_utils import read_optional_json_object, write_json
     from .reports.common import ensure_report_submit_allowed, record_submitted_package
+    from .reports.submission import require_current_report_package as _require_current_report_package
 except ImportError:  # pragma: no cover - direct script import fallback
     scripts_root = Path(__file__).resolve().parents[1]
     if str(scripts_root) not in sys.path:
@@ -42,11 +39,9 @@ except ImportError:  # pragma: no cover - direct script import fallback
         require_current_patch_contract,
         validate_success_response,
     )
-    from akbs_intake.io_utils import read_optional_json_object, read_referenced_json, write_json
-    from akbs_intake.reports.daily_facts import DAILY_FACT_SOURCES_SCHEMA
-    from akbs_intake.reports.scope import normalize_project_android_version
-    from akbs_intake.reports.weekly_facts import WEEKLY_FACT_SOURCES_SCHEMA
+    from akbs_intake.io_utils import read_optional_json_object, write_json
     from akbs_intake.reports.common import ensure_report_submit_allowed, record_submitted_package
+    from akbs_intake.reports.submission import require_current_report_package as _require_current_report_package
 
 
 PackageValidator = Callable[[Path], dict[str, Any]]
@@ -107,50 +102,6 @@ def server_submit_package(
         member,
         payload,
     )
-
-
-def _require_current_report_package(package_dir: Path, manifest: dict[str, Any]) -> None:
-    report = {
-        "daily_trace": ("daily", "日报", DAILY_FACT_SOURCES_SCHEMA),
-        "weekly_trace": ("weekly", "周报", WEEKLY_FACT_SOURCES_SCHEMA),
-    }.get(manifest.get("package_kind"))
-    declared = manifest.get("files")
-    if not report or not isinstance(declared, dict):
-        return
-    report_type, label, schema = report
-    evidence_kind = f"{report_type}_fact_sources"
-    files = declared.get("evidence")
-    if not isinstance(files, list):
-        return
-    for relative in files:
-        evidence = read_referenced_json(package_dir, str(relative)) or {}
-        facts = evidence.get("payload")
-        if evidence.get("kind") == evidence_kind and isinstance(facts, dict):
-            if facts.get("schema") == schema:
-                return
-            break
-    else:
-        return  # Existing contract validation reports absent or unreadable evidence.
-
-    projects = []
-    display = declared.get("display")
-    for relative in display if isinstance(display, list) else []:
-        view = read_referenced_json(package_dir, str(relative)) or {}
-        payload = view.get("payload")
-        if view.get("kind") != "report_view" or not isinstance(payload, dict):
-            continue
-        plan = payload.get("tomorrow_plan")
-        for section in (payload, plan):
-            rows = section.get("projects") if isinstance(section, dict) else None
-            if isinstance(rows, list):
-                projects.extend(rows)
-    missing = sorted({
-        project for row in projects
-        if isinstance(row, dict) and not normalize_project_android_version(row.get("project_version"))
-        if (project := canonical_company_project(row.get("project")))
-    })
-    details = f"，请补齐 {'、'.join(missing)} 的项目 Android 版本（如 A16）" if missing else ""
-    raise SystemExit(f"当前{label}使用旧格式，请按新版重新生成{details}。")
 
 
 def submit_package(

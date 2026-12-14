@@ -4,9 +4,13 @@ Before creating or replacing any weekly facts file, run
 `akbs_member_setup.py preflight-install-family` and require exit 0 with JSON
 `status=PASS`. Do not write facts first and rely on a later prepare/doctor gate.
 
-Use this contract only when effective AKBS daily reports and recent weekly
-ledgers cannot prove every required project fact. Ask the member only for fields
-listed by `weekly_fact_sources.missing_fields`.
+Select by the Monday in the report period. Use `confirmed_work` for Patch/App
+reports from 2026-12-21, including revisions of those weeks. Through 2026-12-20,
+use the existing explicit v6 layout, even for a late first submission or revision.
+Never turn an old project into a new opening merely because its first role-based
+week has arrived. Preserve its confirmed balance once via `carry_in`. Collect current
+effective daily and weekly facts before asking the member. Ask only for
+missing facts or decisions that the available evidence cannot settle.
 
 Daily `tomorrow_plan` rows are plan context, not weekly progress evidence. A
 scope present only in a daily tomorrow plan does not enter `projects[]`,
@@ -22,79 +26,68 @@ $CODEX_HOME/artifacts/akbs-member-ops/weekly-facts/<week-range>.json
 
 Do not write runtime facts into the plugin, skill, or plugin-cache directory.
 
+## Patch 和 App 的填写方法
+
+旧周报按原模板查看、补正和汇总。不得根据旧稿重建新版清单，或要求成员按新规则重交。
+旧项目第一次使用新模板时，先把上次总数、Android 剩余及 BSP 跟踪数列给主责核对。
+确认后只在新一周的 `confirmed_work.carry_in` 中记录当周期初值，不修改旧周报。
+例如 Patch 用 `{"total":{"bug":5,"demand":2},"remaining":{"bug":2,"demand":1},"bsp_pending":{}}`，
+App 用 `{"total":7,"remaining":3}`。切换时不填 `initial`，不追算首批和累计新增。
+后续由系统结转。协作无需核对项目数字。
+
+同一范围由协作转为主责时，请先与原主责核清上周末项目总数、剩余、适用的 BSP 跟踪数，以及项目的原始需求日期和来源。本周明确填主责、原始日期及来源，用一次 `confirmed_work.carry_in` 记录项目结转数。不要填 `initial`、`baseline`，不要沿用个人剩余或把协作包当作项目基线。仅在原主责明确确认后，才在这次的 `carry_in` 中多写一项 `"confirmed_by":"原主责"`。不能自动勾选或根据个人记录推断。未交接清楚时保留草稿。
+
+草稿里的 `weekly_role_draft` 表示此项仍待核对，不能带进正式事实。有剩余工作时，先从同一客户、产品、系统版本和应用的记录里整理尚未完成的下一步，交成员核对后写入 `next_week_plan`。缺少依据时只问具体下一步，不把“继续推进”当成计划。协作只核对自己的计划。
+
+- 每个项目按型号、Android 版本、客户、下游客户、产品类型、工作类别区分。App 另填应用名。范围明确时沿用原记录。首次参与时确认范围和角色。需求时间和来源由主责确认。协作不需要填写这两项，系统仅从已确认事实或同范围、同角色的有效记录继承，可各自省略确实不明的字段。
+- 需求来源填 CR、TL、PM、TE、BSP。PM、TE、BSP 可加姓名，如 `TE（姓名）`。保留项目原始来源，后续新增事项分别写明实际来源。姓名只在明确提供时填写。
+- 主责首次建账时把当周确认纳入的全部事项计入 `initial`，`additions` 填 `[]`。后续各周省略 `initial`，在 `additions` 中按来源填写本周新增。没有新增时明确填 `[]`。其余变化按需写入 `changes`，包括重新打开、无需修改关闭、移出、转 BSP 和 BSP 关闭。
+- `completed` 只列本人本周完成的事项。主责的 `remaining` 列项目剩余事项，包含已交给其他成员处理的工作。协作的 `remaining` 只列本人仍在处理的事项。两项清单都要提供，空清单写 `[]`，有剩余要列下周计划。重复反馈的同一事项只写一次。
+- Patch 的每一项都写 `type` 和 `text`，类型选 `demand`、`migration` 或 `bug`。App 直接列文本，初始数量和新增数量用整数。协作只提交个人清单，无需主责或其他成员的结果。
+- 使用 `confirmed_work` 时，数量、`ledger` 和 `weekly_tracking` 由系统生成。不要再写旧式手填数量、`completed_items` 或 `remaining_items`。其他字段如 `key_points` 和 `next_week_plan` 仍放在项目行。
+- 同一项目以前未填产品、本周补上产品时，先核对确实属于原清单。必要时用 `confirmed_work.baseline` 指向原有效包，如 `{"package_key":"原有效包键","week_range":"20260525-20260531"}`。必须使用实际返回的包键和周期。普通匹配省略此字段。
+
+首周主责和首次参与的协作示例（两个独立项目）：
+
 ```json
 {
   "schema": "akbs-weekly-work-facts-v6",
-  "week_range": "20260601-20260607",
+  "week_range": "20261221-20261227",
   "projects": [
     {
-      "project": "TVE1086U",
+      "project": "TVE1001M",
       "project_version": "A16",
-      "customer": "青鸾云",
+      "customer": "示例客户甲",
       "work_type": "Patch",
       "project_role": "主责",
-      "requirement_date": "2026-05-18",
-      "requirement_source": "CR",
-      "requirement_structure": {"demand": 7, "migration": 8, "bug": 15},
-      "completed_this_week": {"demand": 3, "migration": 5},
-      "remaining": {"demand": 4, "migration": 3, "bug": 12},
-      "ledger": {
-        "schema": "akbs-weekly-project-ledger-v2",
-        "opening": true,
-        "baseline_package_key": "",
-        "baseline_week_range": "",
-        "project_completed": {"demand": 3, "migration": 5},
-        "changes": {
-          "added": {},
-          "reopened": {},
-          "closed_without_change": {"bug": 1},
-          "removed": {},
-          "transferred_to_bsp": {"bug": 2},
-          "bsp_closed": {}
-        },
-        "bsp_pending": {"bug": 2}
+      "requirement_date": "2026-12-01",
+      "requirement_source": "TL",
+      "confirmed_work": {
+        "initial": {"demand": 1, "bug": 1},
+        "additions": [],
+        "completed": [{"type": "bug", "text": "修复图标重叠，横竖屏切换通过。"}],
+        "remaining": [{"type": "demand", "text": "桌面布局锁定待开发。"}]
       },
-      "completed_items": ["完成系统接口联调", "移植状态栏策略补丁"],
-      "remaining_items": ["完成客户验收"],
-      "key_points": ["1 项无需修改关闭，2 项 Bug 已转 BSP"],
+      "key_points": ["首版已交测试。"],
       "risks": [],
-      "dependencies": ["等待客户提供验收环境"],
-      "next_week_plan": ["完成客户验收并关闭剩余问题"]
+      "dependencies": [],
+      "next_week_plan": ["完成桌面布局锁定。"]
     },
     {
-      "project": "TVI2343R",
+      "project": "TVI1002R",
       "project_version": "A16",
-      "customer": "海信",
+      "customer": "示例客户乙",
       "work_type": "App",
-      "app_name": "蓝牙播放器",
-      "project_role": "主责",
-      "requirement_date": "2026-06-25",
-      "requirement_source": "CR",
-      "work_total": 10,
-      "completed_this_week": 3,
-      "remaining": 7,
-      "ledger": {
-        "schema": "akbs-weekly-project-ledger-v2",
-        "opening": true,
-        "baseline_package_key": "",
-        "baseline_week_range": "",
-        "project_completed": 3,
-        "changes": {
-          "added": 0,
-          "reopened": 0,
-          "closed_without_change": 0,
-          "removed": 0,
-          "transferred_to_bsp": 0,
-          "bsp_closed": 0
-        },
-        "bsp_pending": 0
+      "app_name": "示例播放器",
+      "project_role": "协作",
+      "confirmed_work": {
+        "completed": ["完成播放列表排序，真机验证通过。"],
+        "remaining": ["本地播放进度保存待验证。"]
       },
-      "completed_items": ["完成串口协议接入"],
-      "remaining_items": ["完成整机链路验证"],
-      "key_points": ["完成原生服务和产品模块接入"],
+      "key_points": ["无"],
       "risks": [],
-      "dependencies": ["等待客户提供正式 API"],
-      "next_week_plan": ["完成整机链路验证"]
+      "dependencies": [],
+      "next_week_plan": ["验证退出后能否恢复播放进度。"]
     },
     {
       "project": "TVE1065M",
@@ -102,7 +95,7 @@ Do not write runtime facts into the plugin, skill, or plugin-cache directory.
       "customer": "韩富友",
       "work_type": "GMS",
       "project_role": "主责",
-      "requirement_date": "2026-06-01",
+      "requirement_date": "2026-12-01",
       "requirement_source": "TE",
       "gms_release_type": "IR",
       "gms_target": "A14",
@@ -154,7 +147,20 @@ Do not write runtime facts into the plugin, skill, or plugin-cache directory.
 }
 ```
 
-Rules:
+次周续报时，以上一个 Patch 项目为例。沿用原项目身份，将以下内容放入该项目的 `confirmed_work` 中，并更新项目行里的下周计划。此例收到测试反馈的两个新问题，原来的桌面布局锁定功能已完成。
+
+```json
+{
+  "additions": [{"source": "TE（姓名）", "counts": {"bug": 2}}],
+  "completed": [{"type": "demand", "text": "完成桌面布局锁定并通过验证。"}],
+  "remaining": [
+    {"type": "bug", "text": "快速切换后状态栏闪烁。"},
+    {"type": "bug", "text": "锁屏返回时图标错位。"}
+  ]
+}
+```
+
+## 兼容和校验规则
 
 - `week_range` must equal the generated weekly period.
 - `projects[]`, `documents[]`, and `standalone_work[]` are arrays; at least one
@@ -172,7 +178,7 @@ Rules:
   type, target, cycle status, current stage, self-test round/result, and formal
   submission count/result.
   GMS/Doc/Other project rows do not carry Patch/App total or ledger fields.
-- Each scope appears once. The project, version, direct customer, known downstream customer and stated product identify the project scope. Work type, App name and GMS release/target keep their existing distinctions. Plans and ledger totals stay in their matching scope. Historical rows without a version cannot seed a versioned ledger. A single matching prior scope with an empty downstream customer continues its existing ledger when the customer is added.
+- Each scope appears once. The project, version, direct customer, known downstream customer and stated product identify the project scope. Work type, App name and GMS release/target keep their existing distinctions. Plans and ledger totals stay in their matching scope. A historical row without a version may provide the baseline only when the matching scope is unambiguous. A single matching prior scope with an empty downstream customer continues its existing ledger when the customer is added.
 - A non-project document belongs in `documents[]`, uses only `work_type=Doc`,
   and requires `document_name`. Other non-project work belongs in
   `standalone_work[]`, uses only `work_type=Other`, and requires `work_name`.
@@ -183,30 +189,31 @@ Rules:
 - Non-project `completed_this_week` and `remaining` are non-negative integer work
   counts. Positive counts require matching item arrays, and positive remaining
   requires `next_week_plan`.
-- `project_role` is required and must be `主责` or `协作`.
-- `requirement_date` is required and uses `YYYY-MM-DD`.
-- `requirement_source` is required and must be one of `CR`, `TL`, `PM`, `TE`,
-  or `BSP`. Do not infer it from daily-report wording.
-- `completed_this_week` and `remaining` are required for every Patch/App member. For a
-  Patch row they are category objects. For an App row they are non-negative
-  integers without Patch categories. Project GMS/Doc/Other use progress and
-  item arrays instead of Patch/App counts.
+- Normalized project rows require a project role. Legacy rows, lead rows and
+  other work types retain their existing date/source requirements. New Patch/App
+  collaborator rows may omit unknown date and source individually. Record either
+  field only when confirmed evidence or matching effective history provides it.
+  Dates use YYYY-MM-DD and sources use CR/TL/PM/TE/BSP.
+- For Patch and App, `completed_this_week` and `remaining` are generated
+  from the two confirmed lists. Legacy count-based rows supply them directly.
+  GMS/Doc/Other project rows use progress and item arrays.
 - GMS self-test rounds and formal submission attempts are independent
   cumulative facts. Several self-test rounds may precede one submission; the
   first submission may pass. A submission stage requires the latest self-test
   result `passed`; when submission returns, switch the current stage back to
   `self_test`. Keep discovered problems and fixes in ordinary progress/item
   arrays rather than inventing a processing-cycle or issue subsystem.
-- A Patch main requires `requirement_structure`; an App main requires integer
-  `work_total`. Collaborators may omit the corresponding total.
+- The normalized main carries `requirement_structure` for Patch or integer
+  `work_total` for App. Collaborators omit project totals.
 - Patch 项目总量、本周完成和 Android 当前剩余只使用 `demand`、
   `migration`、`bug`。`BSP` 是责任状态，不是事项类型；转 BSP 后保留原始
   需求/移植/Bug 分类，并写入 `ledger.bsp_pending`。
 - `需求` means a customer requirement the team has not implemented before;
   `移植` means reusing or porting a requirement already implemented before;
   `Bug` means defect work.
-- `ledger` is required for every v6 Patch/App project row. Codex writes it; members do not
-  hand-edit the JSON.
+- The generated v2 `ledger` remains required in every normalized v6 Patch/App
+  project. Older count-based inputs provide it explicitly. New inputs use
+  `confirmed_work`; the plugin builds the ledger.
 - A main row for a new scope uses `opening=true`, provides the initial total,
   and leaves the baseline fields empty. Existing scopes use `opening=false`
   and bind `baseline_package_key` and `baseline_week_range` to the actual
@@ -229,10 +236,10 @@ Rules:
   tracked adaptations.
 - Only the main may provide non-zero ledger changes. Collaborators keep every
   change at zero and report only personal completion and remaining work.
-- `project_completed` is the main-confirmed sum of this week's completion from
-  the main and every collaborator. It cannot be smaller than the main's own
-  completion. The team reporter independently checks it against submitted
-  member rows.
+- For new rows the plugin derives `project_completed` from the prior open
+  items (or opening list), changes and the main's confirmed remaining list.
+  The team reporter checks this against the sum of all submitted personal
+  completions. Legacy rows retain the explicit main-confirmed total.
 - `added` increases project total and Android remaining. `reopened` increases
   Android remaining without changing total. `closed_without_change` closes an
   accepted item without counting it as Android completion. `removed` removes
@@ -285,7 +292,7 @@ Generate with:
 
 ```bash
 python3 "<akbs-weekly-report skill>/scripts/akbs_weekly_report.py" \
-  --profile <member_alias> weekly \
+  --profile <member_alias> \
   --weekly-facts "$CODEX_HOME/artifacts/akbs-member-ops/weekly-facts/<week-range>.json" \
   --prepare
 ```

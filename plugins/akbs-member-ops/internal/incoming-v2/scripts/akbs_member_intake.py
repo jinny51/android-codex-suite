@@ -308,6 +308,7 @@ from akbs_intake.reports.identity import (  # noqa: E402
     same_day_daily_report_run_ids,
 )
 from akbs_intake.reports.builder import build_report_package  # noqa: E402
+from akbs_intake.reports.cli import add_report_arguments, prepare_report_from_args  # noqa: E402
 from akbs_intake.reports.render import (  # noqa: E402
     project_ledger_rows,
     write_report,
@@ -557,6 +558,7 @@ def prepare_package(
         daily_facts_path=daily_facts_path,
         weekly_facts_path=weekly_facts_path,
         ledger_history_period=ledger_history_period,
+        require_weekly_confirmation=report_type == "weekly",
         incoming_schema_version=INCOMING_SCHEMA_VERSION,
         validate_package_fn=validate_package,
         write_package_source_fn=write_package_source,
@@ -713,33 +715,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                 default="validated",
                 help="patch package status",
             )
-        if report_type == "weekly":
-            sub.add_argument(
-                "--weekly-facts",
-                default="",
-                help="authoritative akbs-weekly-work-facts-v6 JSON for unresolved project, GMS progress, ledger, or document facts",
-            )
-            sub.add_argument(
-                "--ledger-history-period",
-                default="",
-                help="weekly ledger fallback after the last four weeks: YYYY-MM or YYYYMMDD-YYYYMMDD",
-            )
-            sub.add_argument(
-                "--replace-weekly-run-id",
-                default="",
-                help="explicitly generate a revised weekly package for the current report and write supersedes metadata",
-            )
-        if report_type == "daily":
-            sub.add_argument(
-                "--daily-facts",
-                default="",
-                help="authoritative akbs-daily-work-facts-v4 JSON with today scopes, GMS progress, and an independent tomorrow_plan",
-            )
-            sub.add_argument(
-                "--replace-daily-run-id",
-                default="",
-                help="explicitly generate a revised daily package for the current report and write supersedes metadata",
-            )
+        add_report_arguments(sub, report_type)
         if report_type in {"daily", "weekly"}:
             sub.add_argument(
                 "--session-consent",
@@ -898,16 +874,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.component_layer,
             )
         else:
-            package_dir = prepare_package(
-                args.report_type,
-                date,
-                config,
-                args.run_id,
-                schema_version,
-                getattr(args, "replace_daily_run_id", "") or getattr(args, "replace_weekly_run_id", ""),
-                getattr(args, "daily_facts", ""),
-                getattr(args, "weekly_facts", ""),
-                getattr(args, "ledger_history_period", ""),
+            package_dir = prepare_report_from_args(
+                args, date, config, schema_version, prepare_package=prepare_package,
             )
         result = json.loads((package_dir / "local-check.json").read_text(encoding="utf-8"))
         output = {"package": str(package_dir), "local_check": result}
@@ -940,16 +908,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.component_layer,
             )
         else:
-            package_dir = prepare_package(
-                args.report_type,
-                date,
-                config,
-                args.run_id,
-                schema_version,
-                getattr(args, "replace_daily_run_id", "") or getattr(args, "replace_weekly_run_id", ""),
-                getattr(args, "daily_facts", ""),
-                getattr(args, "weekly_facts", ""),
-                getattr(args, "ledger_history_period", ""),
+            package_dir = prepare_report_from_args(
+                args, date, config, schema_version, prepare_package=prepare_package,
             )
         result = submit_package(package_dir, config)
         print(json.dumps({"package": str(package_dir), "submit": result}, ensure_ascii=False, indent=2))

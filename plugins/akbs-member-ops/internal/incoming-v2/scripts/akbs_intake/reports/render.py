@@ -22,6 +22,7 @@ from akbs_intake.report_sessions import (
     report_customer_for_project,
     report_downstream_customer_for_project,
 )
+from akbs_intake.reports.weekly_roles import is_confirmed_collaborator, is_role_draft
 from akbs_intake.reports.scope import product_variant, product_variant_fields, project_version, report_scope_suffix
 from akbs_intake.reports.gms import (
     GMS_CURRENT_FIELDS,
@@ -478,12 +479,16 @@ def weekly_material_summary(
                     if row.get("work_type") == "GMS"
                     else ""
                 )
-                progress = compact_text(str(row.get("week_summary") or gms_progress or "需补充进展"), 72)
+                progress = compact_text(str(row.get("week_summary") or gms_progress or "需补充进展"), 72).rstrip("。；，")
                 parts.append(f"{project}{scope}：{progress}，{risk_text}。")
             else:
                 completed = weekly_fact_count_text(row, "completed_this_week_counts", include_bsp=False)
                 remaining = weekly_fact_count_text(row, "remaining_counts", include_bsp=True)
-                parts.append(f"{project}{scope}：本周完成 {completed}，剩余 {remaining}，{risk_text}。")
+                if has_role_layout(row):
+                    remaining_label = "项目剩余" if row["project_role"] == "主责" else "个人剩余"
+                    parts.append(f"{project}{scope}：个人完成 {completed}，{remaining_label} {remaining}，{risk_text}。")
+                else:
+                    parts.append(f"{project}{scope}：本周完成 {completed}，剩余 {remaining}，{risk_text}。")
         if len(weekly_projects) > max_projects:
             parts.append(f"另有 {len(weekly_projects) - max_projects} 个项目。")
         return compact_text("".join(parts), 220)
@@ -581,15 +586,19 @@ def weekly_fact_count_text(row: dict[str, Any], key: str, *, include_bsp: bool, 
     return format_requirement_counts(counts, include_bsp=include_bsp, label=label)
 
 
+def patch_count_breakdown(counts: dict[str, int]) -> str:
+    labels = {"demand": "需求", "migration": "移植", "bug": "Bug"}
+    return "、".join(f"{label} {counts[key]}" for key, label in labels.items() if counts[key] > 0)
+
+
 def weekly_ledger_event_text(value: Any, *, work_type: str, label: str) -> str:
     if work_type == "App":
         total = int(value or 0)
         return f"{label} {total} 项"
     counts = normalize_fact_counts(value)
     total = sum(counts[key] for key in ("demand", "migration", "bug"))
-    labels = {"demand": "需求", "migration": "移植", "bug": "Bug"}
-    parts = [f"{labels[key]} {counts[key]}" for key in labels if counts[key] > 0]
-    return f"{label} {total} 项" + (f"（{'、'.join(parts)}）" if parts else "")
+    detail = patch_count_breakdown(counts)
+    return f"{label} {total} 项" + (f"（{detail}）" if detail else "")
 
 
 def weekly_ledger_change_text(row: dict[str, Any]) -> str:
@@ -641,8 +650,25 @@ def product_heading_suffix(row: dict[str, Any]) -> str:
     return f"｜产品：{product}" if product else ""
 
 
+def has_role_layout(row: dict[str, Any]) -> bool:
+    # Archived report bindings reproduce their original Markdown byte for byte.
+    return is_role_draft(row) or (
+        row.get("work_type") in {"Patch", "App"} and isinstance(row.get("weekly_tracking"), dict)
+    )
+
+
 def weekly_scope_heading(row: dict[str, Any]) -> str:
     context = row_customer_context(row)
+    if has_role_layout(row):
+        work = "Patch" if row["work_type"] == "Patch" else f"App：{row.get('app_name') or '需成员确认'}"
+        customer = context["customer_name"]
+        if context["downstream_customer"]:
+            customer += f" → {context['downstream_customer']}"
+        fields = [work, row.get("project") or MISSING_REPORT_PROJECT, customer, project_version(row) or "版本待核"]
+        product = product_variant(row)
+        if product:
+            fields.append(product)
+        return "｜".join(fields)
     heading = project_customer_heading(
         versioned_project_label(row),
         context["customer_name"],
@@ -849,6 +875,79 @@ def write_daily_report(
             "",
         ]
 
+
+def source_label(code: str, name: str) -> str:
+    return f"{code}（{name}）" if code in ("PM", "TE", "BSP") and name else code
+
+
+def count_body(value: str, prefix: str) -> str:
+    """Keep the machine count text intact and use brackets only for display."""
+    total, _, detail = str(value).removeprefix(prefix).strip().partition("：")
+    return f"{total}（{detail}）" if detail else total
+
+
+def role_overview_lines(
+    row: dict[str, Any], total: str, completed: str, remaining: str
+) -> list[str]:
+    role = row.get("project_role") or "需成员确认"
+    lines = [f"### {weekly_scope_heading(row)}", "", f"- 项目角色：{role}"]
+    personal = f"- 个人完成：{count_body(completed, '本周完成')}"
+    if is_role_draft(row):
+        personal += "（待核对）"
+        if role != "主责":
+            return [*lines, personal, ""]
+        return [
+            *lines,
+            f"- 需求时间：{row.get('requirement_date') or '需成员确认'}",
+            f"- 需求来源：{row.get('requirement_source') or '需成员确认'}",
+            "- 本周变化：请核对初始清单或本周变化",
+            personal,
+            "- 项目剩余：请核对详情中的项目剩余清单",
+            "",
+        ]
+    if role == "协作":
+        return [*lines, personal, ""]
+
+    tracking = row["weekly_tracking"]
+    source = source_label(row.get("requirement_source", ""), tracking.get("source_name", ""))
+    lines.extend([
+        f"- 需求时间：{row.get('requirement_date') or '需成员确认'}",
+        f"- 需求来源：{source or '需成员确认'}",
+        f"- 本周变化：{weekly_ledger_change_text(row)}",
+    ])
+    batches = tracking.get("additions")
+    for entry in batches if isinstance(batches, list) else []:
+        if not isinstance(entry, dict) or "source" not in entry or "counts" not in entry:
+            lines.append("  - 新增来源需确认")
+            continue
+        label = source_label(entry["source"], entry.get("name", ""))
+        if row["work_type"] == "App":
+            counts = f"{entry['counts']} 项"
+        else:
+            counts = patch_count_breakdown(normalize_fact_counts(entry["counts"]))
+        lines.append(f"  - {label}：{counts}")
+
+    initial = tracking.get("initial_total")
+    added = tracking.get("added_total")
+    removed = tracking.get("removed_total")
+    ledger = row.get("ledger")
+    if isinstance(ledger, dict) and ledger.get("opening") and not added and not removed:
+        lines.append(f"- 初始清单：{count_body(total, '共')}")
+    elif None not in (initial, added, removed):
+        breakdown = f"初始 {initial}、累计新增 {added}"
+        if removed:
+            breakdown += f"、累计移出 {removed}"
+        total_label = str(total).removeprefix("共").partition("：")[0].strip()
+        lines.append(f"- 项目总数：{total_label}（{breakdown}）")
+    else:
+        # A legacy scope may have a verified total but no known opening split.
+        lines.append(f"- 项目总数：{count_body(total, '共')}")
+    lines.extend([personal, f"- 项目剩余：{count_body(remaining, '当前剩余')}"])
+    if weekly_bsp_pending_total(row) > 0:
+        lines.append(f"- {weekly_bsp_pending_text(row)}")
+    return [*lines, ""]
+
+
 def write_weekly_report(
     lines: list[str],
     items: dict[str, list[tuple[str, str]]],
@@ -866,7 +965,7 @@ def write_weekly_report(
         items = {MISSING_REPORT_PROJECT: [("未形成有效工作记录", "需补充真实工作记录")]}
     ledgers = [] if non_project_rows and not items else project_ledger_rows(items, project_customers)
     lines += [
-        "## 一、本周概况",
+        "## 一、本周概述" if any(has_role_layout(row) for row in weekly_projects or []) else "## 一、本周概况",
         "",
     ]
     if weekly_projects:
@@ -900,6 +999,9 @@ def write_weekly_report(
             remaining_value = row.get("remaining") or weekly_fact_count_text(
                 row, "remaining_counts", include_bsp=True, label="当前剩余"
             )
+            if has_role_layout(row):
+                lines.extend(role_overview_lines(row, total_value, completed_value, remaining_value))
+                continue
             lines += [
                 f"### {weekly_scope_heading(row)}",
                 "",
@@ -987,6 +1089,30 @@ def write_weekly_report(
         key_points = meaningful_fact_list(row.get("key_points")) or ["无"]
         risks = meaningful_fact_list(row.get("risks")) or ["无超过 3 天无进展事项。"]
         dependencies = meaningful_fact_list(row.get("dependencies")) or ["无外部依赖事项。"]
+        if has_role_layout(row):
+            warnings = [item for item in risks if item not in {"无", "无超过 3 天无进展事项。"}]
+            warnings += [item for item in dependencies if item not in {"无", "无外部依赖事项。"}]
+            lines += [
+                f"### {weekly_scope_heading(row)}",
+                "",
+                "#### 1. 完成事项",
+                "",
+                *(f"- {item}" for item in (completed or ["无"])),
+                "",
+                "#### 2. 剩余事项",
+                "",
+                *(f"- {item}" for item in (unfinished or ["无"])),
+                "",
+                "#### 3. 重点说明",
+                "",
+                *(f"- {item}" for item in key_points),
+                "",
+                "#### 4. 风险 / 依赖",
+                "",
+                *(f"- {item}" for item in dict.fromkeys(warnings or ["无"])),
+                "",
+            ]
+            continue
         lines += [
             f"### {weekly_scope_heading(row)}",
             "",
@@ -1275,6 +1401,14 @@ def report_view_payload(
                 project_row["requirement_structure"] = weekly_fact_count_text(
                     row, "requirement_structure_counts", include_bsp=True, label="共"
                 )
+            if is_role_draft(row):
+                project_row["weekly_role_draft"] = True
+            elif has_role_layout(row):
+                project_row["weekly_tracking"] = dict(row["weekly_tracking"])
+            if is_confirmed_collaborator(row) or is_role_draft(row):
+                for field in ("requirement_date", "requirement_source"):
+                    if not row.get(field):
+                        project_row.pop(field)
             if row.get("ledger_present"):
                 project_row["ledger"] = dict(row.get("ledger") or {})
                 project_row["project_change"] = weekly_ledger_change_text(row)

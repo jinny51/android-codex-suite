@@ -43,6 +43,7 @@ from .weekly_facts import (
     WEEKLY_FACT_SOURCES_SCHEMA,
 )
 from .weekly_ledger import WEEKLY_LEDGER_SCHEMA
+from .weekly_roles import is_confirmed_collaborator, is_role_draft, valid_requirement_date, validate_report_tracking
 from .scope import normalize_project_android_version, product_variant, project_version, report_scope_key
 
 
@@ -633,13 +634,14 @@ def validate_weekly_report_view_project(rel: str, index: int, project: dict[str,
     for old_field in ("received_date", "source", "requirement_type", "expected_finish"):
         if old_field in project:
             errors.append(f"{rel} payload.projects[{index}].{old_field} 是旧周报字段，不得继续提供")
-    required_fields = [
-        "week_summary",
-        "work_type",
-        "project_role",
-        "requirement_date",
-        "requirement_source",
-    ]
+    required_fields = ["week_summary", "work_type", "project_role"]
+    if "weekly_role_draft" in project:
+        errors.append(f"{rel} payload.projects[{index}] 为待确认草稿，请核对个人事项后再生成")
+    optional_collaborator_metadata = is_confirmed_collaborator(project) or (
+        is_role_draft(project) and project.get("project_role") != "主责"
+    )
+    if not optional_collaborator_metadata:
+        required_fields.extend(["requirement_date", "requirement_source"])
     if project.get("work_type") in {"Patch", "App"}:
         required_fields.extend(["completed_this_week", "remaining"])
     for field in required_fields:
@@ -661,23 +663,21 @@ def validate_weekly_report_view_project(rel: str, index: int, project: dict[str,
         errors.append(f"{rel} payload.projects[{index}].requirement_structure Patch 主责必须提供")
     if role == "主责" and work_type == "App" and not project.get("work_total"):
         errors.append(f"{rel} payload.projects[{index}].work_total App 主责必须提供")
-    if project.get("requirement_source") not in WEEKLY_ALLOWED_SOURCES:
+    if ("requirement_source" in project or not optional_collaborator_metadata) and project.get(
+        "requirement_source"
+    ) not in WEEKLY_ALLOWED_SOURCES:
         errors.append(
             f"{rel} payload.projects[{index}].requirement_source 只能是 CR、TL、PM、TE 或 BSP"
         )
-    requirement_date = str(project.get("requirement_date") or "")
-    try:
-        valid_requirement_date = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", requirement_date))
-        if valid_requirement_date:
-            dt.date.fromisoformat(requirement_date)
-    except ValueError:
-        valid_requirement_date = False
-    if not valid_requirement_date:
+    if ("requirement_date" in project or not optional_collaborator_metadata) and not valid_requirement_date(
+        str(project.get("requirement_date") or "")
+    ):
         errors.append(f"{rel} payload.projects[{index}].requirement_date 必须是 YYYY-MM-DD")
     if "下周继续" in str(project.get("week_summary") or ""):
         errors.append(f"{rel} payload.projects[{index}].week_summary 不得用下周计划代替本周进展")
     parsed_completed_total = 0
     parsed_remaining_total = 0
+    project_total = None
     if project.get("display_name") or project.get("model"):
         errors.append(f"{rel} payload.projects[{index}].display_name/model 不得参与项目身份")
     if work_type in {"GMS", "Doc", "Other"}:
@@ -705,6 +705,7 @@ def validate_weekly_report_view_project(rel: str, index: int, project: dict[str,
                 parsed_scalars[field] = count
         parsed_remaining_total = parsed_scalars.get("remaining", 0)
         parsed_completed_total = parsed_scalars.get("completed_this_week", 0)
+        project_total = parsed_scalars.get("work_total")
         if all(field in parsed_scalars for field in ("work_total", "completed_this_week", "remaining")):
             if parsed_scalars["completed_this_week"] + parsed_scalars["remaining"] > parsed_scalars["work_total"]:
                 errors.append(f"{rel} payload.projects[{index}] App 本周完成加当前剩余不能超过 App 总量")
@@ -729,6 +730,8 @@ def validate_weekly_report_view_project(rel: str, index: int, project: dict[str,
                 parsed_counts[field] = counts
         if "remaining" in parsed_counts:
             parsed_remaining_total = sum(parsed_counts["remaining"].values())
+        if "requirement_structure" in parsed_counts:
+            project_total = sum(parsed_counts["requirement_structure"].values())
         if "completed_this_week" in parsed_counts:
             parsed_completed_total = sum(parsed_counts["completed_this_week"].values())
         if all(field in parsed_counts for field in ("requirement_structure", "completed_this_week", "remaining")):
@@ -779,6 +782,15 @@ def validate_weekly_report_view_project(rel: str, index: int, project: dict[str,
         errors.append(f"{rel} payload.projects[{index}].next_week_plan 有剩余事项时必须提供")
     if work_type in {"Patch", "App"}:
         validate_weekly_report_view_ledger(rel, index, project, errors)
+    if "weekly_tracking" in project:
+        try:
+            validate_report_tracking(
+                project, completed_items, remaining_items,
+                completed_total=parsed_completed_total, remaining_total=parsed_remaining_total,
+                project_total=project_total,
+            )
+        except (KeyError, ValueError) as error:
+            errors.append(f"{rel} payload.projects[{index}].weekly_tracking: {error}")
 
 
 def validate_daily_report_view_documents(

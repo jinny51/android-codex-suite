@@ -32,6 +32,14 @@ retroactively authorize an earlier write.
 - Does not generate weekly reports, patch packages, administrator summaries, curation decisions, database writes, knowledge repository writes, or UI changes.
 - Daily reports are archive material. They do not become knowledge repository materialization candidates.
 
+## 日报如何衔接周报
+
+- 每天按实际工作生成。已确认的项目型号、直接客户、Android 版本、工作类型和应用名沿用同一写法。客户的客户和产品选填；同一型号确有多款产品时，按已有证据分别记录，无法判断归属才询问。不要自行补写产品。
+- 同一问题跨天继续处理，尽量沿用原事项名称或已有编号，更新当天结果和状态。不同应用、不同问题分别记录。需要复测的工作保留复测条件，不把计划当成实际完成。
+- 独立的 Camera 调优按项目 Other 记录，GMS 保留独立测试信息。普通定制项目的相机功能开发仍按实际工作类型记录。
+- 生成日报、补交和修改都不要求填写周报的主责、协作、需求来源、首批清单和项目总数。周报在生成时核对这些内容。
+- 成员修改某一项后，重新展示整份日报，保留其他项目和应用。只有成员明确要求删除时才移除。
+
 ## Report Model
 
 Generate `reports/daily.md` with the Codex office daily template:

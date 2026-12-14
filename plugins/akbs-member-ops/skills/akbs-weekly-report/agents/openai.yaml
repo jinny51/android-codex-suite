@@ -1,7 +1,7 @@
 interface:
   display_name: "AKBS Weekly Report"
-  short_description: "Generate fact-grounded personal weekly reports"
-  default_prompt: "Use $akbs-weekly-report to generate, replace, check, or submit a member personal weekly report package through AKBS incoming. Preserve Patch/App project scopes and standalone Document scopes from current effective daily reports, apply the previous weekly ledger and replacement chains, and use sessions only as supplementary evidence; do not generate administrator summaries."
+  short_description: "查看首周主责、续报主责、协作模板，生成和检查个人周报"
+  default_prompt: "Use $akbs-weekly-report to show a requested local weekly template (首周主责、续报主责、协作) or to generate, replace, check, or submit a member personal weekly report package through AKBS incoming. Preserve Patch/App project scopes and standalone Document scopes from current effective daily reports, apply the previous weekly ledger and replacement chains, and use sessions only as supplementary evidence; do not generate administrator summaries."
 
 policy:
   allow_implicit_invocation: true

@@ -1,6 +1,6 @@
 ---
 name: akbs-weekly-report
-description: "Use when generating, revising, checking, or submitting a member personal weekly report package through AKBS incoming. Do not use for daily reports, patch packages, administrator summaries, or knowledge curation decisions."
+description: "Use to view 成员周报模板 (首周主责、续报主责、协作/次责) or to generate, revise, check, or submit a member personal weekly report package through AKBS incoming. Do not use for daily reports, patch packages, administrator summaries, or knowledge curation decisions."
 ---
 
 # AKBS Weekly Report
@@ -11,7 +11,44 @@ This skill owns the weekly command entrypoint `scripts/akbs_weekly_report.py`.
 It routes to the shared member incoming v2 kernel, so member identity, server submission,
 manifest protocol, replacement metadata, plugin version gate, session cache gate,
 duplicate guard, and local validation remain shared with daily and patch intake. The old
-umbrella `android_knowledge_intake.py ... weekly` command remains compatible.
+umbrella `android_knowledge_intake.py ... weekly` command remains compatible for
+legacy periods only. Always prepare, edit and submit role-based weekly reports
+through this Skill's member entrypoint.
+
+## 成员说“生成周报”时
+
+按所报自然周的周一选模板。不要用生成日期、上传日期、工作日历的展示日或插件更新日期来选。
+
+- 截至 2026-12-20 的周报沿用原格式。补交、修订也一样。保留原来的“本周概况、项目详情、下周计划”。沿用原来主责确认项目全员完成数、协作确认自己完成和剩余的规则，以及原来对需求日期和来源的要求。不要把新版确认字段补到这些周报里。
+- 2026-12-21 至 12-27 是首个新格式周期，此后同样处理。每个 Patch / App 分别选[首周主责、续报主责、协作](references/weekly-templates.md)。老项目第一次按新格式填报仍是续报，先向主责列出上次总数、Android 剩余、BSP 跟踪，核对后结转。不清楚历史初始数和累计新增时只报可核实的项目总数，不能把旧总数当成首批清单。GMS、Doc、Other 沿用原有进展规则。
+- 成员不需要选模板、编辑文件或运行命令。先从这周日报和有效历史整理内容，按项目呈现。先用已有事实填好，合并询问尚不清楚的地方。首周主责核对初始清单，续报主责核对新增及来源，两者都核对个人完成和项目剩余清单。协作只核对自己的工作。不要让主责先去统计别人的完成数，不等另一人先提交。
+- 成员说“这两项还没好”“这个是测试新提的”等，直接修改本次事实，保留其余项目。说法有歧义时只确认具体对应哪一项。移回剩余的事项不重复新增。同步重算概述、更新详情，并核对重点说明、风险依赖和下周计划，去掉已经不成立的判断。举例，首批清单中两项改回未完成时，不得保留“首批均已完成”。有依据的进展继续保留。
+- 每次修改后重新生成并展示完整周报，指出改了哪些内容。允许反复修改。已生成、已检查、成员说“改好了”都不代表授权上传。等成员明确说“提交”再上传。切换周之前的修订沿用原格式和原提交路径。
+
+### 新周报的预览和提交
+
+用本 Skill 的 `scripts/akbs_weekly_report.py`。不要直接调用底层入口。生成或更正调用 `--prepare`，用确认过的工作重生成时传入 `--weekly-facts`。查看 `weekly_review.markdown`，将实际生成的完整内容给成员看。若 `ready` 为 false，说明需要补充的事实，保留草稿，不上传。就绪时由助手保留返回的日期、run_id 和 sha256，成员不用处理这些字段。
+
+新周报只有在成员确认这次展示的版本并明确要求提交后，才用同一份 `weekly_review` 返回的参数提交。改过后旧稿不能再交。确认记录丢失、周次不明或内容不一致时重新展示，不能改用默认最新稿或 `--upload`。已经提交过的周报按下面的修订规则处理，保留历史。
+
+新版周报开始修改时，本人该周的旧稿即失效。即使生成中途报错，也要先修正并重新展示全文，不能沿用上一次确认参数。只改一项时，用原有完整清单改动该项，保留其他项目、App、文档和独立工作。
+
+若返回 `weekly_review.removed_scopes`，把少掉的内容逐项列给成员看。漏项直接恢复，不能自行删除。成员明确同意移除这些项或确认更名后，用完整修订清单、一个新的 run_id 重新 `--prepare`，并附上 `--confirm-removed-scopes <weekly_review.removal_token>`。该确认只适用于这一次列出的范围。助手保管参数。仍需展示新稿，等成员另行确认提交。
+
+## 查询周报模板
+
+When a member asks for a 周报模板, 示例, or an explanation of how to fill one
+in, return the requested section of [成员周报模板](references/weekly-templates.md)
+from the installed Skill. A template query is local help. It reads only the
+bundled guide and does not select a member, read reports, generate, or submit.
+Use the weekly entry point directly if shell output is preferred.
+
+```bash
+python3 "scripts/akbs_weekly_report.py" --templates
+python3 "scripts/akbs_weekly_report.py" --templates opening       # 首周主责
+python3 "scripts/akbs_weekly_report.py" --templates main          # 第二周及以后主责
+python3 "scripts/akbs_weekly_report.py" --templates collaborator  # 协作、次责
+```
 
 ## Active Install Family
 
@@ -22,7 +59,7 @@ performing any check/prepare/submit action, run:
 python3 "../akbs-member-setup/scripts/akbs_member_setup.py" preflight-install-family
 ```
 
-Only pure `--help` may bypass it. Continue only on exit 0 with JSON `status=PASS`.
+Only pure `--help` or a standalone `--templates` help query may bypass it. Continue only on exit 0 with JSON `status=PASS`.
 This check must happen before creating a weekly-facts file; a later CLI doctor cannot
 retroactively authorize an earlier write.
 
@@ -56,6 +93,17 @@ Weekly facts are resolved in this order:
    effective report source exists. Normal history-based generation does not
    read local sessions.
 
+自 2026-12-21 所属周起，先按本周实际工作匹配项目，再核对上周遗留。
+已收尾且本周没做的项目不再列出，也不让成员重复确认。仍有剩余、BSP 跟踪
+或 GMS 周期未结束，但本周没有处理记录的，标明上周结转，核对是否有变化。
+不能把上周计划写成本周进展，也不能凭日期推断停滞。
+成员有明确的独立职责记录时，Camera 调优用对应项目的 Other，GMS 单独记录。
+普通成员的相机开发照日报原类型处理，不能按关键词改类。
+
+同型号拆成多个产品时，先确认未标产品的旧记录归属。续报的产品用
+`confirmed_work.baseline` 指明原包和周次，第一次切换时核对结转数。
+旧记录只能使用一次。另一个确属新开的产品单独填写 `initial`，排列顺序不限。
+
 Current daily rows carry project-bound Patch/App/GMS/Doc/Other scopes,
 non-project Doc scopes, and non-project Other scopes. Preserve the owning array when rolling daily work into the weekly ledger;
 do not classify by item wording. Historical daily rows without scope remain
@@ -82,10 +130,11 @@ never silently publish or discard an unconfirmed dependency. Historical daily
 rows without these arrays may use the existing keyword scan only as a candidate
 source.
 
-Do not count Codex sessions as requirements. If the effective reports cannot
-prove project role, requirement date, requirement source, project totals, or
-remaining-item identity, local check must fail with exact missing fields. Ask the member
-only for those facts, write an `akbs-weekly-work-facts-v6` JSON file under
+Do not count Codex sessions as requirements. If the effective reports cannot establish the facts required for that role,
+local check must identify those fields. The lead confirms the first requirement date, source, and opening scope or changes.
+For collaborators, inherit date and source from confirmed facts when available and omit any unknown field. Never ask a
+collaborator for either field, including when reviewing the first draft. Ask only about missing facts relevant to the
+member's role. Write an `akbs-weekly-work-facts-v6` JSON file under
 `$CODEX_HOME/artifacts/akbs-member-ops/weekly-facts/`, and regenerate
 with `--weekly-facts`. Read `../../internal/incoming-v2/references/weekly-facts-contract.md`
 when this fact-completion path is needed. Do not ask the member to repair a
@@ -100,53 +149,71 @@ remove transferred work from Android remaining, and show it separately as
 `BSP 跟踪`. Old `定制` totals cannot be split automatically; ask the member to
 confirm `需求` versus `移植`.
 
-Generate `reports/weekly.md` with this required structure:
+## Patch and App reporting
 
-- 本周概况
-- 项目详情
-  - 本周完成
-  - 当前剩余
-  - 重点说明
-  - 风险 / 依赖
-- Doc / Other（仅存在非项目工作时）
-  - 本周完成
-  - 当前剩余
-  - 重点说明
-  - 风险 / 依赖
-- 下周计划
+From the week of 2026-12-21, use `confirmed_work` in v6 weekly facts for Patch/App submissions.
+Keep the original format on historical reviews and corrections. Never rebuild a
+past week with new confirmation rules. A first generation with current daily reports and effective history produces a
+draft. If local-check lists pending `confirmed_work`, show the member the
+affected scopes and the candidate items. Use the confirmed facts to generate the
+final package with `--weekly-facts`. A draft with outstanding confirmation
+cannot be submitted. Legacy revisions retain their original layout.
+Follow [report rules](../../internal/incoming-v2/references/report-rules.md)
+and the [weekly facts contract](../../internal/incoming-v2/references/weekly-facts-contract.md).
+The three worked examples live in [成员周报模板](references/weekly-templates.md).
+Keep review labels in the examples only. A row marked `weekly_role_draft`
+remains pending. Never copy this marker or unconfirmed counts into final facts.
+For unfinished work, first suggest next steps already recorded for the
+same customer, product, version and app. Confirm they still apply to the
+remaining items. If no action is known, ask only what the member will do next.
+Write confirmed actions under `next_week_plan`, never infer a commitment
+from a generic placeholder or copy a completed action from last week.
 
-In `reports/weekly.md`, bold the project name every time it appears, not only in
-project headings. This applies to overview prose, completed and remaining items,
-risks, dependencies, and next-week plans. Bold only the project name; keep the
-customer chain unbolded. `report_view.json` remains structured plain text and
-must not contain Markdown markers.
-
-The weekly Markdown baseline is the project block format:
-
-```markdown
-## 一、本周概况
-
-### **TVE1086U** A16 青鸾云
-
-本周围绕 **TVE1086U** 青鸾云 项目推进：完成系统接口联调。
-
-- 类型：Patch
-- 项目角色：主责
-- 需求时间：2026-06-18
-- 需求来源：CR
-- 本周变化：新增 2 项（需求 2）、转 BSP 2 项（Bug 2）
-- 共 18 项：需求 6、移植 4、Bug 8
-- 本周完成 5 项：需求 2、移植 2、Bug 1
-- 当前剩余 3 项：需求 1、移植 2
-- BSP 跟踪 2 项：Bug 2
-```
-
-The visible Markdown keeps one compact `本周变化` line and omits zero change
-types. The structured v6 facts bind the current effective previous-week package
-and carry `added`, `reopened`, `closed_without_change`, `removed`,
-`transferred_to_bsp`, and `bsp_closed`. Members confirm the business facts;
-Codex writes the ledger JSON and computes the displayed total and remaining.
-An explicit facts file must never reset an existing project's total.
+- On first participation, confirm the project identity and role. The leader
+  confirms the actual requirement date and source. The collaborator checks
+  only personal work. Carry forward verified date and source from the same
+  scope and role when available and omit unknown collaborator metadata.
+- On opening, include every item accepted that week in `initial` and leave
+  `additions` empty. Starting with the next week, the main confirms changes
+  by source, including newly accepted items and any reopenings,
+  withdrawals, items closed without changes, BSP transfers or BSP closures.
+  Reopening a known issue changes remaining work without adding another issue.
+- From real weekly evidence propose this member's completed items, verification
+  results, key points, active dependencies and plans. The main checks the
+  project remaining list. The collaborator checks only their own remaining
+  items, and passes any newly discovered work to the main for classification.
+  Neither role needs the other members' submission or completion totals.
+- Each confirmed item counts once. Preserve its type and identity across
+  weeks. Coalesce repeated daily progress on the same item. If evidence does
+  not identify the item or its status, ask the member to clarify it.
+- Preserve the original date and source when new feedback arrives. Use CR,
+  TL, PM, TE or BSP. Only PM, TE and BSP accept an optional name in parentheses
+  (e.g. `TE（姓名）`). An addition records its own source.
+- Show 本周变化 before totals. On first registration show 初始清单. For later
+  main rows show 项目总数, including initial scope, cumulative additions and any
+  cumulative removals when verified. With partial history show the known total
+  alone. Always label the member's work 个人完成. Show 项目剩余 only for the main.
+  A collaborator overview contains the heading, 项目角色 and 个人完成.
+- Render an overview, project details (完成事项、剩余事项、重点说明、风险 / 依赖),
+  non-project Doc/Other when present, then 下周计划. In each section use the
+  same heading: `Patch｜**项目型号**｜客户 → 客户的客户｜Android 版本｜产品类型`,
+  omitting absent optional fields. For App, use `App：应用名` in place of Patch.
+  Bold only formal project names in Markdown, including prose. Structured
+  fields stay plain text.
+- Existing views without `weekly_tracking` retain their historical layout
+  (本周概况, 本周完成, 当前剩余) and ledger checks. Preserve the original bytes
+  when validating a bound historical package.
+- When an existing project first switches to this layout, show the previous
+  total, Android remaining and applicable BSP pending to the lead for a
+  one-time check. Store only the confirmed starting values in
+  `confirmed_work.carry_in`. Never infer initial or cumulative figures from
+  legacy records. A collaborator never needs to confirm this handover.
+- When a collaborator takes over as lead, confirm the original project
+  requirement date and source, and the project-wide opening balances for
+  this week with the outgoing lead. Use `confirmed_work.carry_in`
+  once, including `confirmed_by: "原主责"` only after explicit confirmation.
+  Never infer or prefill that confirmation. Never treat a personal balance as the project total, reference a
+  personal package as the project baseline, or mark this as a new opening.
 
 The five visible categories are exactly `Patch`, `App`, `GMS`, `Doc`, and
 `Other`. Every project-bound category uses `projects[]`. `Patch` means system
@@ -169,44 +236,12 @@ also use progress details without Patch/App totals. A non-project Doc uses
 remains readable as `Doc`.
 Never add GMS, Doc, or Other counts to Patch/App project demand totals.
 
-`项目角色` is required and must be `主责` or `协作`. `需求时间` is required
-and uses `YYYY-MM-DD`. `需求来源` is required and must be exactly one of
-`CR`, `TL`, `PM`, `TE`, or `BSP`. Every member provides `本周完成` and
-`当前剩余`; only `协作` may omit the `共 N 项` total line.
-
-The main owns the initial project total and every later total or responsibility
-change. A collaborator reports personal completion and personal remaining only;
-non-zero project ledger changes from a collaborator are rejected. When a
-collaborator completes an out-of-list item, keep it pending until the main
-confirms whether it is added, reopened, or already covered by the project
-ledger.
-
-For `Patch`, the main member uses the existing category breakdown. Positive
-count lines must contain at least one `需求`, `移植`, or `Bug`. Omit zero
-categories; the displayed total must equal the category sum. For `App`, use
-plain counts without Patch categories:
-
-```markdown
-### **TVI2343R** A17 海信｜App：蓝牙播放器
-
-- 类型：App
-- App 名称：蓝牙播放器
-- 项目角色：主责
-- 需求时间：2026-06-25
-- 需求来源：CR
-- 共 10 项
-- 本周完成 3 项
-- 当前剩余 7 项
-```
-
-Under each project in `项目详情`, use exactly these numbered subsections:
-`1. 本周完成`, `2. 当前剩余`, `3. 重点说明`, and `4. 风险 / 依赖`.
-`重点说明` records project external news, scope changes, or a key difficulty
-overcome this week; write `无` when there is none. Keep risks and dependencies
-as separate unordered lists under subsection 4.
-
-For multiple projects, repeat the same block per project. Do not use a large
-overview table in `本周概况`.
+Use `主责` or `协作` for `项目角色`. A required `需求时间` is YYYY-MM-DD.
+The structured `需求来源` code is one of `CR`, `TL`, `PM`, `TE`, or `BSP`.
+Patch counts use `需求`, `移植`, `Bug` and omit zero categories. App uses
+plain counts plus its required App name. Use one block per scope.
+Write 重点说明 for external news, a change affecting delivery or a key
+difficulty overcome. Keep risks and dependencies separately in the facts.
 
 Generate the same-source UI read model at `materials/display/report_view.json`. Required weekly payload fields include `schema=akbs-report-view-human-v1`, `report_type=weekly`, `week_range`, `display_date`, `material_name`, `material_summary`, `projects[]`, `documents[]`, and `standalone_work[]`; at least one array must be non-empty. Patch/App project rows keep the existing total and ledger fields. GMS project rows carry the minimal release/target, cycle, self-test, and submission facts plus progress, key points, risks, dependencies, and plans without Patch/App totals. Project GMS titles are `项目 版本号 客户｜GMS：送测类别（目标版本）`; `display_name`, `model`, `work_name`, and `document_name` never replace that identity. Project-bound Doc/Other are progress scopes. Non-project Doc and Other use their own arrays and concrete names.
 
@@ -229,7 +264,7 @@ within their own levels, never across the customer chain.
 
 Set the optional project field `product_variant` only when the member or a
 structured source identifies the product. For example, `TVI2343R A12（海信）`
-can have separate `Soundbar` and `全息屏` rows. Show it as `产品` when present.
+can have separate `Soundbar` and `全息屏` rows. Show it as 产品类型 at the end of the new heading when present.
 
 Use one `projects[]` row per project, Android version, direct customer,
 downstream customer, product (if stated) and work scope. App adds `app_name`;
@@ -238,9 +273,10 @@ actions in their own scope. Match daily work, plans and prior weekly baselines
 only within the same product. A historical report may omit the version,
 the product, or both. Read its original totals unchanged. Keep its named values
 if present. When the member confirms that an unnamed historical row and a
-named current row are the same ledger, link that row through its actual
-`baseline_package_key` and `baseline_week_range` in the existing weekly facts
-with `opening: false`. Ask only about the affected scope if the link is
+named current row are the same ledger, set the optional
+`confirmed_work.baseline` to the actual `package_key` and `week_range` of
+the matching prior package. The generated ledger retains `baseline_package_key`
+and `baseline_week_range`. Ask only about the affected scope if the link is
 uncertain. One historical row can be inherited only once. When a sole matching
 ledger gains a downstream customer,
 continue that ledger with its existing totals. Keep feature names within work
@@ -256,20 +292,12 @@ fact hash. Never repair only one file. Update the facts and regenerate.
 `--prepare` returns failure when local validation fails, and submission always
 revalidates before HTTP.
 
-For an existing main scope, the v6 gate calculates:
-
-```text
-current total = previous total + added - removed
-current Android remaining = previous Android remaining + added + reopened
-                            - project_completed - closed_without_change
-                            - removed - transferred_to_bsp
-```
-
-`project_completed` is machine-only in the member Markdown: the main confirms
-the project-wide total after collecting collaborator progress, while each
-visible `本周完成` line remains that member's personal completion. Management
-aggregation must reject a mismatch between the main-confirmed value and the sum
-of submitted member rows.
+For a continuing project, carry forward the last confirmed total, add new
+items and deduct removals. For Patch, track BSP separately. Check the submitted
+project remaining list against all members' completed work at team aggregation.
+The `project_completed` field remains machine-only. New rows derive it from
+the remaining list and confirmed changes. Legacy rows keep their explicit
+value. Do not ask a new-format main to collect anyone else's totals.
 
 The baseline package key and week range must identify the actual effective
 report selected for each scope. Compare project, direct customer, Android
@@ -319,7 +347,10 @@ Generation is not submission or revision authorization. A generate-only task cal
 
 ```bash
 python3 "scripts/akbs_weekly_report.py" --profile <member_alias> --prepare
-python3 "scripts/akbs_weekly_report.py" --profile <member_alias> --submit-latest
+# Report weeks starting on 2026-12-21 and later, only after review
+python3 "scripts/akbs_weekly_report.py" --profile <member_alias> --date <weekly_review.date> --run-id <weekly_review.run_id> --submit-latest --review-sha256 <weekly_review.sha256>
+# Earlier weeks, only after review
+python3 "scripts/akbs_weekly_report.py" --profile <member_alias> --date <report-date> --submit-latest
 python3 "scripts/akbs_weekly_report.py" --profile <member_alias> --session-consent --session-field work_summary --prepare --replace-weekly-run-id <old_run_id>
 python3 "scripts/akbs_weekly_report.py" --profile <member_alias> --weekly-facts "$CODEX_HOME/artifacts/akbs-member-ops/weekly-facts/<week>.json" --prepare
 # After an existing scope was not found in the four default weeks, use the member's period.

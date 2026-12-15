@@ -131,6 +131,70 @@ def test_partial_edit_cannot_drop_app_even_on_retry_or_change_removal(member):
     assert skill.main(send(restored)) == 0
 
 
+@pytest.mark.parametrize("remove", [False, True], ids=["restore", "confirm-removal"])
+def test_new_app_in_unconfirmed_daily_preview_survives_later_edits(member, remove):
+    patch, launcher = project(), project("Launcher")
+    old = member.prepare("original", [patch])
+    daily = dict(project=patch["project"], customer=patch["customer"], project_version="A16")
+    rows = [
+        dict(daily, work_type="Patch", work_items=[dict(name="重启图标排序异常", status="处理中")]),
+        dict(daily, work_type="App", app_name="Launcher",
+             work_items=[dict(name="修复横屏时桌面图标重叠", status="已完成")]),
+    ]
+    weekly_facts.load_history.return_value = (
+        [dict(report_date="2026-12-21", report_view={"projects": rows}, package_key="day21")],
+        [], dict(source="akbs_api", daily_package_keys=["day21"], previous_weekly_package_keys=[]),
+    )
+    with redirect_stdout(io.StringIO()) as buf:
+        assert skill.main(["--prepare", "--date", DAY, "--run-id", "20261224-111500-added"]) == 1
+    draft = json.loads(buf.getvalue())["weekly_review"]
+    assert not draft["ready"] and "Launcher" in draft["markdown"]
+
+    for label in ("partial", "retry"):
+        edit = member.prepare(label, [patch], expected=1)
+        assert not edit["ready"] and not edit["sha256"]
+        assert len(edit["removed_scopes"]) == 1 and "Launcher" in edit["removed_scopes"][0]
+    with pytest.raises(SystemExit, match="已修改"):
+        skill.main(send(old))
+    with pytest.raises(SystemExit, match="确认"):
+        skill.main(send(edit))
+
+    if remove:
+        final = member.prepare("removed", [patch], token=edit["removal_token"])
+        assert "Launcher" not in final["markdown"]
+    else:
+        final = member.prepare("restored", [patch, launcher])
+        assert "Launcher" in final["markdown"]
+    assert final["ready"] and final["sha256"]
+    member.transport.assert_not_called()
+    assert skill.main(send(final)) == 0
+    assert member.transport.call_count == 1
+
+
+def test_filling_an_unambiguous_product_does_not_hide_other_removals(member):
+    patch = project()
+    named = dict(patch, product_variant="Soundbar")
+    launcher = project("Launcher")
+    member.prepare("old", [patch, launcher])
+    edited = member.prepare("name", [named], expected=1)
+    assert len(edited["removed_scopes"]) == 1 and "Launcher" in edited["removed_scopes"][0]
+    restored = member.prepare("restored", [named, launcher])
+    assert restored["ready"] and "Soundbar" in restored["markdown"]
+    changed = member.prepare("changed", [dict(patch, product_variant="全息屏"), launcher], expected=1)
+    assert len(changed["removed_scopes"]) == 1 and "Soundbar" in changed["removed_scopes"][0]
+    member.transport.assert_not_called()
+
+
+def test_two_named_products_cannot_silently_replace_an_unnamed_scope(member):
+    patch = project()
+    member.prepare("old", [patch])
+    rows = [dict(patch, product_variant=name) for name in ("Soundbar", "全息屏")]
+    edited = member.prepare("ambiguous", rows, expected=1)
+    assert not edited["ready"] and len(edited["removed_scopes"]) == 1
+    assert "Patch" in edited["removed_scopes"][0]
+    member.transport.assert_not_called()
+
+
 def test_deliberate_removal_still_needs_full_preview_and_separate_submission(member):
     member.prepare("full", [project(), project("Launcher")])
     part = member.prepare("partial", [project()], expected=1)

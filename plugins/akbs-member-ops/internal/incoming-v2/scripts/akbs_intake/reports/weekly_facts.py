@@ -36,7 +36,7 @@ from .scope import (
 )
 from .weekly_roles import (
     confirmed_baseline, expand_confirmed_work, is_confirmed_collaborator, lookup_row,
-    valid_requirement_date,
+    explicit_issue_id, valid_requirement_date,
 )
 from .weekly_ledger import (
     BUSINESS_COUNT_KEYS,
@@ -283,7 +283,7 @@ _ISSUE_TOKEN = re.compile(
 )
 
 
-def explicit_issue_id(text: str) -> str:
+def _legacy_issue_id(text: str) -> str:
     """Only a single unambiguous issue number at either edge is an identity."""
     value = " ".join(text.split()).translate(_ISSUE_WIDTH).rstrip(" 。．.，,；;！!？?、…")
     matches = list(_ISSUE_TOKEN.finditer(value))
@@ -301,7 +301,7 @@ def explicit_issue_id(text: str) -> str:
 
 
 def same_item(left: str, right: str) -> bool:
-    left_id, right_id = explicit_issue_id(left), explicit_issue_id(right)
+    left_id, right_id = _legacy_issue_id(left), _legacy_issue_id(right)
     if left_id or right_id:
         return left_id == right_id
     # Don't use substring matching for ambiguous or multi-issue notes.
@@ -958,6 +958,15 @@ def load_explicit_facts(
                 "旧显式事实不得绕过历史基线"
             )
         normalized.append(normalized_row)
+    # A manually edited new-format report must not turn a missing label
+    # into a second set of counts. Keep the member's choices explicit here.
+    named_scopes = {
+        report_scope_key({**row, "product_variant": ""})
+        for row in normalized if row.get("weekly_tracking") and product_variant(row)
+    }
+    for row in normalized:
+        if not product_variant(row) and report_scope_key(row) in named_scopes:
+            errors.append(f"{ledger_scope_label(row)} 请将未填产品的事项并入对应产品，或确认不同的产品名称")
     for conflict in project_customer_identity_conflicts(normalized, expected_project_customers or {}):
         errors.append(
             f"{conflict['project']}.customer 客户链与当前会话已确认的项目身份不一致；"
@@ -990,7 +999,57 @@ def load_explicit_facts(
     return (normalized, normalized_documents) if include_documents else normalized
 
 
-def _daily_project_records(items: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, str]]]]:
+def _resolve_daily_products(items: list[dict], previous: dict, missing: list[str]) -> list[dict]:
+    """Resolve optional product names before collecting progress, attention and plans.
+
+    Only actual work supplies a name. Never change input views or claim an
+    unnamed historical ledger on the basis of a daily product label.
+    """
+    names: dict[tuple[str, ...], dict[str, str]] = {}
+
+    def scope(row: dict) -> tuple[str, ...]:
+        return report_scope_key({**row, "product_variant": ""})
+
+    def remember(row: dict) -> None:
+        if isinstance(row, dict) and row.get("work_type") in {"Patch", "App"}:
+            if name := product_variant(row):
+                names.setdefault(scope(row), {}).setdefault(name.casefold(), name)
+
+    views = [report_item_view(item) for item in items]
+    for view in views:
+        if isinstance(view.get("projects"), list):
+            for row in view["projects"]:
+                remember(row)
+    for project, rows in previous.items():
+        for row in rows:
+            remember({**row, "project": project})
+
+    def resolved(row: dict, *, planned: bool = False) -> dict:
+        if not isinstance(row, dict) or product_variant(row) or row.get("work_type") not in {"Patch", "App"}:
+            return row
+        choices = names.get(scope(row), {})
+        if len(choices) == 1:
+            return dict(row, product_variant=next(iter(choices.values())))
+        if choices and not planned:
+            message = f"{ledger_scope_label(row)} 请确认未填产品的日报属于哪个产品（{'、'.join(choices.values())}）"
+            if message not in missing:
+                missing.append(message)
+        return row
+
+    result = []
+    for item, view in zip(items, views):
+        if isinstance(view.get("projects"), list):
+            view["projects"] = [resolved(row) for row in view["projects"]]
+        plan = view.get("tomorrow_plan")
+        if isinstance(plan, dict) and isinstance(plan.get("projects"), list):
+            view["tomorrow_plan"] = {**plan, "projects": [resolved(row, planned=True) for row in plan["projects"]]}
+        result.append({**item, "standard_view": view})
+    return result
+
+
+def _daily_project_records(
+    items: list[dict[str, Any]], *, role_drafts: bool = False,
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, str]]]]:
     metadata: dict[str, dict[str, Any]] = {}
     records: dict[str, dict[tuple[str, ...], dict[str, str]]] = {}
     for item in sorted(items, key=lambda row: (clean_text(row.get("report_date")), clean_text(row.get("package_key")))):
@@ -1052,7 +1111,18 @@ def _daily_project_records(items: list[dict[str, Any]]) -> tuple[dict[str, dict[
                     )
                     if value
                 )
-                record_key = (*scope, item_key(text) or text)
+                # Records are oldest first. Title changes must not leave an
+                # earlier status alive alongside the latest one, or vice versa.
+                if role_drafts and work_type in {"Patch", "App"}:
+                    issue = explicit_issue_id(text)
+                    if issue:
+                        record_key = (*scope, "issue", issue)
+                    elif _ISSUE_TOKEN.search(text.translate(_ISSUE_WIDTH)):
+                        record_key = (*scope, "literal", text)
+                    else:
+                        record_key = (*scope, "title", item_key(text) or text)
+                else:
+                    record_key = (*scope, item_key(text) or text)
                 record = {
                     "date": report_date,
                     "text": text,
@@ -1396,7 +1466,14 @@ def _history_project_row(
     for record in sorted(daily_records, key=lambda item: item.get("date", "")):
         text = record["text"]
         is_completed = progress_completed(record.get("progress"))
-        matched = next((item for item in prior_remaining if same_item(text, item)), "")
+        issue = explicit_issue_id(text) if role_draft else ""
+        if issue:
+            matched = next((item for item in prior_remaining if explicit_issue_id(item) == issue), "")
+        else:
+            matched = next((item for item in prior_remaining if same_item(text, item)), "")
+        if matched and not is_completed and issue:
+            # Update the description of a carried, still-open item in place.
+            current_remaining = [text if item == matched else item for item in current_remaining]
         if previous and not matched and work_type in {"Patch", "App"}:
             unmatched_existing_scope = True
             add_unique(scope_change_candidates, text)
@@ -1920,11 +1997,13 @@ def build_weekly_facts(
             alias = clean_text(config.get("member_alias"))
             daily_items = _project_independent_work(daily_items, alias)
             weekly_items = _project_independent_work(weekly_items, alias)
-        daily_meta, daily_records = _daily_project_records(daily_items)
         history_projects = _previous_week_projects(weekly_items)
         previous_key = _week_key(start - dt.timedelta(weeks=1))
         weekly_items = [item for item in weekly_items if clean_text(item.get("week_range")) == previous_key]
         previous = _previous_week_projects(weekly_items)
+        if role_drafts:
+            daily_items = _resolve_daily_products(daily_items, previous, missing_fields)
+        daily_meta, daily_records = _daily_project_records(daily_items, role_drafts=role_drafts)
         for project, rows in list(previous.items()):
             confirmed = [{**row, "project": project} for row in daily_scope_seed_rows(daily_records.get(project, []))]
             context = (project_customers or {}).get(project, {})

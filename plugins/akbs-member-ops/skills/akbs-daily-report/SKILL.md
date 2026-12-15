@@ -229,3 +229,7 @@ reports dated 2026-10-29 onward are due by that day's 24:00, before the next
 00:00, in Asia/Shanghai. Earlier report dates retain their original 20:00 cutoff;
 later submission or revision does not move them to the new rule. Do not add a
 member-side cutoff calculation or change existing report points.
+
+## 核对验证范围
+
+日报预览时，检查 local_check.warnings。若验证记录提到其他机型，在正文之外就该条向成员核对实际测试机及目标机状态。已明确是移植来源、对比机或目标机待测时沿用事实，不要求补填新字段。只在有实测依据时写目标机通过。不要把本地提交、单编部署写成整机已集成或客户已验收。修改事实后重新生成。

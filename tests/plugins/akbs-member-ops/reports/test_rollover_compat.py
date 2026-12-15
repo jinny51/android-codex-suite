@@ -159,3 +159,96 @@ def test_carry_conflicting_zero_and_open_detail_needs_confirmation():
     assert row["remaining_items"] == ["还需实机验收。"]
     assert any("上周剩余数为 0" in text for text in row["key_points"])
     assert not row["completed_items"] and row["weekly_role_draft"]
+
+
+def day(day_number, title, status, **scope):
+    project = dict(IDENTITY, work_items=[dict(name=title, status=status)], **scope)
+    return dict(report_date=f"2026-12-{day_number}", report_view=dict(projects=[project]))
+
+
+@pytest.mark.parametrize("product_first", [False, True])
+@pytest.mark.parametrize("reopened", [False, True])
+def test_latest_numbered_status_in_single_optional_product(product_first, reopened):
+    days = [
+        day(21, "#318 图标排序异常", "已完成" if reopened else "处理中", key_points=["已复现"]),
+        day(23, "＃３１８． 重新验证", "处理中" if reopened else "已完成", dependencies=["等待设备"]),
+    ]
+    days[0 if product_first else 1]["report_view"]["projects"][0]["product_variant"] = "Soundbar"
+    original = deepcopy(days)
+    row, = generate([], days[::-1]).projects
+    assert row["product_variant"] == "Soundbar"
+    assert row["completed_items"] == ([] if reopened else ["＃３１８． 重新验证"])
+    assert row["remaining_items"] == (["＃３１８． 重新验证"] if reopened else [])
+    assert row["completed_this_week_total"] == int(not reopened)
+    assert row["remaining_total"] == int(reopened)
+    assert "已复现" in row["key_points"] and "等待设备" in row["dependencies"]
+    assert days == original
+    assert len(generate([], days, role=False).projects) == 2
+
+
+def test_two_products_and_ambiguous_day_require_a_choice():
+    days = [day(21, "#318 修复", "已完成", product_variant="Soundbar"),
+            day(22, "#318 修复", "已完成", product_variant="全息屏")]
+    assert len(generate([], days).projects) == 2
+    result = generate([], days + [day(23, "#319 复测", "处理中")])
+    assert any("请确认未填产品" in error for error in result.evidence["missing_fields"])
+    assert sum(len(row["remaining_items"]) for row in result.projects) == 1
+
+
+def test_same_id_in_other_app_version_customer_and_subnumber_remain_separate():
+    days = [day(21, "#318 复测", "已完成", product_variant="Soundbar"),
+            day(22, "#318.2 分项", "处理中"),
+            day(23, "#318 复测", "处理中", work_type="App", app_name="Launcher"),
+            day(24, "#318 复测", "处理中", project_version="A15"),
+            day(25, "#318 复测", "处理中", customer="乙方")]
+    rows = generate([], days).projects
+    assert len(rows) == 4
+    soundbar, = [r for r in rows if r.get("product_variant")]
+    assert soundbar["remaining_items"] == ["#318.2 分项"]
+    assert soundbar["completed_items"] == ["#318 复测"]
+
+
+def test_product_and_open_item_roll_forward_without_rewriting_source():
+    old = history(prior_record(product_variant="Soundbar", remaining_items=["#318. 图标异常"]))
+    original = deepcopy(old)
+    days = [day(21, "（#318）复测", "处理中")]
+    row, = generate([old], days).projects
+    assert row["product_variant"] == "Soundbar"
+    assert row["remaining_items"] == ["（#318）复测"]
+    row, = generate([old], [*days, day(22, "#318 修复图标", "已完成")]).projects
+    assert row["remaining_total"] == 0 and row["remaining_items"] == []
+    assert row["completed_this_week_total"] == 1
+    assert old == original
+
+
+@pytest.mark.parametrize("field", ["completed", "remaining"])
+def test_member_cannot_confirm_duplicate_id(tmp_path, field):
+    _, row = products()
+    work = row["confirmed_work"]
+    work["initial"] = {"bug": 2}
+    work["completed"][0]["text"] = "#318 修复双击锁屏"
+    work[field].append(dict(type="bug", text="＃３１８． 联调通过"))
+    with pytest.raises(SystemExit, match="重复事项|同时列入"):
+        explicit(tmp_path, [row], [])
+
+
+def test_app_id_and_plan_do_not_create_an_extra_scope():
+    daily = day(21, "[APP-3] 调试", "处理中", work_type="App", app_name="Launcher")
+    daily["report_view"]["tomorrow_plan"] = {"projects": [
+        dict(IDENTITY, work_type="App", app_name="Launcher", plan_items=["继续联调"]),
+        dict(IDENTITY, work_type="App", app_name="Launcher", product_variant="不同产品", plan_items=["新计划"]),
+    ]}
+    follow = day(22, "已交付【app-3】", "已完成", work_type="App", app_name="Launcher",
+                 product_variant="Soundbar")
+    row, = generate([], [daily, follow]).projects
+    assert row["work_total"] == row["completed_this_week_total"] == 1
+    assert not row["remaining_items"]
+    assert row["next_week_plan"] == ["继续联调"]
+
+
+def test_edited_confirmed_scope_with_blank_and_named_product_needs_review(tmp_path):
+    _, named = products()
+    unnamed = deepcopy(named)
+    unnamed.pop("product_variant")
+    with pytest.raises(SystemExit, match="未填产品"):
+        explicit(tmp_path, [unnamed, named], [])

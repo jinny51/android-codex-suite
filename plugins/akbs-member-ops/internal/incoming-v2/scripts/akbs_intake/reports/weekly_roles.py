@@ -98,6 +98,38 @@ def balance(label: str, start: dict | int, *, plus=(), minus=()) -> dict | int:
     return {key: calculate(key) for key in BUSINESS_COUNT_KEYS}
 
 
+_ISSUE_WIDTH = str.maketrans("＃０１２３４５６７８９［］（）．", "#0123456789[]().")
+_ISSUE_TOKEN = re.compile(
+    r"[\[【(](#[0-9]+|[A-Za-z][A-Za-z0-9]*-[0-9]+)[\]】)]|#[0-9]+"
+)
+
+
+def explicit_issue_id(text: str) -> str:
+    """Only a single unambiguous issue number at either edge is an identity."""
+    value = " ".join(text.split()).translate(_ISSUE_WIDTH).rstrip(" 。．.，,；;！!？?、…")
+    matches = list(_ISSUE_TOKEN.finditer(value))
+    if len(matches) != 1:
+        return ""
+    match = matches[0]
+    if match.start() and match.end() != len(value):
+        return ""
+    if match[1]:
+        return match[1].upper()
+    # A dot can introduce a title ("#318. 修复"), but "#318.2" is not "#318".
+    tail = value[match.end():]
+    if re.match(r"\.[\s\u4e00-\u9fff]", tail):
+        return match[0]
+    other = value[:match.start()][-1:] or tail[:1]
+    if other and not re.fullmatch(r"[\s:：、，,；;。()\u4e00-\u9fff]", other):
+        return ""
+    return match[0]
+
+
+def issue_key(text: str) -> tuple[str, str]:
+    issue = explicit_issue_id(text)
+    return ("issue", issue) if issue else ("text", text)
+
+
 def confirmed_items(items: Any, work_type: str, field: str) -> tuple[list[str], dict | int]:
     if not isinstance(items, list):
         raise ValueError(f"{field} 请提供逐项确认的清单，无事项填 []")
@@ -112,7 +144,7 @@ def confirmed_items(items: Any, work_type: str, field: str) -> tuple[list[str], 
         if not isinstance(item, str) or clean_text(item) in {"", "无", "无。", "暂无明确完成项", "无明确剩余项"}:
             raise ValueError(f"{field} 存在空事项，请使用实际内容")
         texts.append(clean_text(item))
-    if len(texts) != len(set(texts)):
+    if len(texts) != len({issue_key(text) for text in texts}):
         raise ValueError(f"{field} 有重复事项，请核对后再计数")
     return texts, counts if work_type == "Patch" else len(texts)
 
@@ -165,6 +197,15 @@ def check_progress_text(row: dict, *, completed: int, remaining: int, total: int
         for text in values:
             if not isinstance(text, str):
                 continue
+            if remaining and row.get("project_role") == "主责":
+                # A later week can still have additions or reopened work outstanding.
+                # Only a fresh opening guarantees the entire balance is first-batch work.
+                labels_done = "项目|项目清单|项目事项"
+                if (row.get("ledger") or {}).get("opening") is True:
+                    labels_done += r"|首批(?:清单|事项|需求及问题|\s*\d+\s*项(?:工作|事项)?)"
+                if re.search(r"(?:^|[。！？；，,;]\s*)(?:" + labels_done +
+                             r")\s*(?:已全部|全部已|全部|均已|全都已)完成(?:[。！；，,;]|$)", text.strip()):
+                    raise ValueError(f"说明写了全部完成，项目清单仍有 {remaining} 项，请核对剩余事项或修改说明")
             for match in re.finditer(
                 r"(?:^|[。！？；，,;]\s*)(" + "|".join(labels) + r")\s*[：:]?\s*(\d+)\s*项(?=$|[，,、。；;！!（(\s]|均|全|都|中|为|已)",
                 text.strip(),
@@ -201,9 +242,8 @@ def validate_report_tracking(
         raise ValueError("未确认需求来源时不能填写来源姓名")
     if (
         completed_total != len(completed_items) or remaining_total != len(remaining_items)
-        or len(set(completed_items)) != len(completed_items)
-        or len(set(remaining_items)) != len(remaining_items)
-        or set(completed_items).intersection(remaining_items)
+        or len({issue_key(text) for text in (*completed_items, *remaining_items)})
+        != completed_total + remaining_total
     ):
         raise ValueError("完成或剩余的逐项清单与计数不一致，或包含重复事项")
 
@@ -327,7 +367,7 @@ def expand_confirmed_work(item: dict, previous: dict | None) -> dict:
     row.pop("confirmed_work")
     done, personal = confirmed_items(work.get("completed"), kind, "个人完成")
     left, remaining = confirmed_items(work.get("remaining"), kind, "剩余")
-    if set(done) & set(left):
+    if set(map(issue_key, done)) & set(map(issue_key, left)):
         raise ValueError("同一事项不能同时列入完成和剩余")
     row.update(completed_items=done, remaining_items=left,
                completed_this_week=personal, remaining=remaining)

@@ -78,11 +78,12 @@ def _invalidate(config: dict, week: str) -> None:
         write_json(path, {**previous, "ready": False, "sha256": ""})
 
 
-def _scope_labels(package: Path) -> dict[str, str]:
+def _scope_labels(package: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
     path = package / "materials/display/report_view.json"
     if not path.is_file():
-        return {}
+        return {}, {}
     view = read_json_file(path)["payload"]
+    named: dict[str, list[str]] = {}
     result = {}
     for row in view.get("projects", []):
         identity = report_scope_key(row)
@@ -90,13 +91,17 @@ def _scope_labels(package: Path) -> dict[str, str]:
             identity[0], identity[-2], row.get("product_variant"), identity[-3],
             identity[-1], identity[1], row.get("app_name"), identity[3], identity[4],
         )))
-        result[json.dumps(identity, ensure_ascii=False)] = label
+        key = json.dumps(identity, ensure_ascii=False)
+        result[key] = label
+        if row.get("product_variant"):
+            unnamed = report_scope_key({**row, "product_variant": ""})
+            named.setdefault(json.dumps(unnamed, ensure_ascii=False), []).append(key)
     for section in ("documents", "standalone_work"):
         for row in view.get(section, []):
             parts = [section, row.get("work_type"), row.get("document_name") or row.get("work_name"),
                      row.get("platform")]
             result[json.dumps(parts, ensure_ascii=False)] = " / ".join(filter(None, parts[1:]))
-    return result
+    return result, named
 
 
 def add_review(output: dict[str, Any], confirm_removal: str = "") -> None:
@@ -104,12 +109,19 @@ def add_review(output: dict[str, Any], confirm_removal: str = "") -> None:
     manifest = read_json_file(package / "manifest.json")
     if not uses_role_template(manifest["week_range"]):
         return
+    from .preview_notes import add_preview_notes
+    add_preview_notes(output)
     ready = output["local_check"]["status"] == "PASS"
     review = {key: manifest[key] for key in ("member_alias", "date", "week_range", "run_id")}
     path = _review_path(package, manifest)
     prior = read_json_file(path) if path.is_file() else {}
     before = prior.get("scopes", {})
-    current = _scope_labels(package)
+    current, named = _scope_labels(package)
+    # Filling a blank is unambiguous only if every other scope field matches
+    # and the single named row is not already protecting a separate scope.
+    for unnamed, keys in named.items():
+        if len(keys) == 1 and keys[0] not in before and unnamed not in current:
+            before.pop(unnamed, None)
     missing = sorted(before.keys() - current.keys())
     removal_token = ""
     if missing:
@@ -128,8 +140,9 @@ def add_review(output: dict[str, Any], confirm_removal: str = "") -> None:
         check = output["local_check"]
         check.update(status="FAIL", errors=[*check.get("errors", []), message])
     review.update(ready=ready, sha256=_digest(package) if ready else "")
-    # Never shrink the comparison set merely by repeating an incomplete edit.
-    scopes = current if ready else (before or current)
+    # An unconfirmed preview can introduce new work from late daily reports.
+    # Protect both the older draft and these additions until a full review passes.
+    scopes = current if ready else {**before, **current}
     write_json(package / "local-check.json", {**output["local_check"], "weekly_preview_only": True})
     markdown = (package / "reports/weekly.md").read_text(encoding="utf-8")
     write_json(path, {**review, "scopes": scopes})

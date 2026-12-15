@@ -100,6 +100,14 @@ Weekly facts are resolved in this order:
 成员有明确的独立职责记录时，Camera 调优用对应项目的 Other，GMS 单独记录。
 普通成员的相机开发照日报原类型处理，不能按关键词改类。
 
+新模板从日报整理 Patch 和 App 时，同一型号、客户链、Android 版本、工作类型和应用下，
+只出现一个明确产品的，未填产品的日报归入该产品。结合上周记录仍有多个可能的，
+保留未归属的事项，请成员指明。不能根据明日计划推断产品。
+同一范围内有明确编号的事项按最后一天的状态列一次。例如周一写“#318 排查中”，
+周三写“#318. 修复并验证”，只算完成一项。重新打开的问题仍算未完成。
+成员确认的清单里同一编号有冲突时，先核对再提交。不同产品、不同 App 分开算。
+检查修改稿时，之前预览里新增但尚未确认的项目和应用也要保留。
+
 同型号拆成多个产品时，先确认未标产品的旧记录归属。续报的产品用
 `confirmed_work.baseline` 指明原包和周次，第一次切换时核对结转数。
 旧记录只能使用一次。另一个确属新开的产品单独填写 `initial`，排列顺序不限。
@@ -372,3 +380,7 @@ When that original due date is 2026-10-29 or later, the cutoff is its 24:00,
 before the next 00:00, in Asia/Shanghai; earlier due dates retain 20:00. Keep the
 weekly period and contribution month unchanged. Do not add a member-side cutoff
 calculation or change existing report points.
+
+## 核对验证范围
+
+新模板周报预览时，检查 local_check.warnings。若验证记录提到其他机型，在正文之外就该条向成员核对实际测试机及目标机状态。已明确是移植来源、对比机或目标机待测时沿用事实，不要求补填新字段。只在有实测依据时写目标机通过。不要把本地提交、单编部署写成整机已集成或客户已验收。修改事实后重新生成。主责首周开单仍有剩余时，不能声称首批清单全部完成。续报的新增或重开项单独判断，协作只对个人清单负责。

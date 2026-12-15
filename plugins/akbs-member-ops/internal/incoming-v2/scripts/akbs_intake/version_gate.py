@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime as dt
 import json
 import hashlib
 import os
@@ -1336,6 +1337,9 @@ def plugin_freshness_check(fetch: bool = True, require: bool = False) -> dict[st
 
 def plugin_version_gate_check(config: dict[str, str] | None = None, fetch: bool = True, require: bool = True) -> dict[str, Any]:
     global LAST_PLUGIN_VERSION_GATE, PLUGIN_LIST_CACHE
+    # An update can remove our bundled timezone file. Keep the rules in memory
+    # while still recording the completion time, including any offset change.
+    timezone = local_now(config or CONFIG_DEFAULTS).tzinfo
     gate = plugin_freshness_check(fetch=fetch, require=require)
     family = gate.get("install_family")
     if not isinstance(family, dict):
@@ -1353,6 +1357,17 @@ def plugin_version_gate_check(config: dict[str, str] | None = None, fetch: bool 
                 blocking=True,
                 message=family.get("message", "插件安装在版本查询期间发生变化。"),
             )
+    # Packaged updates already captured the running version and active binding.
+    # The old cache may no longer exist, even if rollback failed.
+    if "auto_update" not in gate or "git_root" in gate:
+        _fill_version_metadata(gate, family)
+    gate["checked_at"] = dt.datetime.now(timezone).isoformat()
+    gate["result"] = gate.get("status", "UNKNOWN")
+    LAST_PLUGIN_VERSION_GATE = gate
+    return gate
+
+
+def _fill_version_metadata(gate: dict[str, Any], family: dict[str, Any]) -> None:
     metadata = plugin_install_metadata()
     skill_cache = current_skill_cache_metadata()
     cache_metadata = latest_installed_plugin_cache_metadata(
@@ -1367,7 +1382,3 @@ def plugin_version_gate_check(config: dict[str, str] | None = None, fetch: bool 
     if cache_metadata:
         gate.setdefault("installed_plugin_version", cache_metadata.get("installed_plugin_version", ""))
         gate.setdefault("installed_plugin_path", cache_metadata.get("installed_plugin_path", ""))
-    gate["checked_at"] = local_now(config or CONFIG_DEFAULTS).isoformat()
-    gate["result"] = gate.get("status", "UNKNOWN")
-    LAST_PLUGIN_VERSION_GATE = gate
-    return gate

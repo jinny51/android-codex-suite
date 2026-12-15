@@ -178,6 +178,7 @@ def doctor_strict_checks(
     run_command: RunCommand,
     plugin_gate_check: PluginGateCheck,
     member_identity: dict[str, Any] | None = None,
+    plugin_freshness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -243,7 +244,9 @@ def doctor_strict_checks(
     if git_version.returncode != 0:
         error("找不到 git，无法检查知识库仓库。")
 
-    freshness = plugin_gate_check(config, fetch=check_remote, require=check_remote)
+    freshness = plugin_freshness
+    if freshness is None:
+        freshness = plugin_gate_check(config, fetch=check_remote, require=check_remote)
     if freshness.get("blocking"):
         error(str(freshness.get("message") or "插件更新检查失败。"))
     elif freshness.get("status") == "UNKNOWN":
@@ -287,7 +290,9 @@ def doctor(
         "source": endpoint["source"],
         "submission_api_base_url": endpoint["submission_api_base_url"],
     }
-    freshness = plugin_gate_check(config, fetch=check_remote, require=False)
+    # A successful update retires this process's cache. Check once at the
+    # requested strictness and preserve the original result for diagnostics.
+    freshness = plugin_gate_check(config, fetch=check_remote, require=strict and check_remote)
     identity = member_identity_check(config, check_remote=check_remote)
     payload: dict[str, Any] = {
         "skill_root": str(plugin_root),
@@ -320,6 +325,7 @@ def doctor(
             run_command=run_command,
             plugin_gate_check=plugin_gate_check,
             member_identity=identity,
+            plugin_freshness=freshness,
         )
         payload["status"] = payload["strict"]["status"]
     return payload

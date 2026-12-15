@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime as dt
 import io
 import json
 import os
@@ -56,6 +57,67 @@ def test_failed_remote_transport_rechecks_installation_and_preserves_unknown_blo
     recheck.assert_called_once()
     assert result["blocking"] is True
     assert result["install_family"]["blocking"] is True
+
+
+@pytest.mark.parametrize(("update_status", "expected"), [
+    ("PASS", "UPDATED_RESTART_REQUIRED"),
+    ("FAIL", "STALE"),
+])
+def test_packaged_gate_survives_removal_of_the_running_cache(tmp_path, monkeypatch, update_status, expected):
+    # Model a cold timezone lookup backed by a file in the running plugin.
+    # Use a non-default offset so a hardcoded Shanghai or UTC fallback cannot pass.
+    rules = tmp_path / "zone"
+    rules.write_text("345")
+
+    def load_zone(name):
+        assert name == "Asia/Kathmandu"
+        return dt.timezone(dt.timedelta(minutes=int(rules.read_text())))
+
+    def replace_cache(*args, **kwargs):
+        rules.unlink()
+        return {
+            "attempted": True, "status": update_status, "installed_plugin_version": "2.0.1",
+            "restart_required": update_status == "PASS", "rolled_back": update_status == "FAIL",
+        }
+
+    def lookup(*, fetch, require):
+        return version_gate.packaged_plugin_freshness(
+            {"plugin_name": "akbs-member-ops", "plugin_version": "2.0.0"},
+            fetch, require, _install_family={"status": "PASS", "blocking": False},
+        )
+
+    monkeypatch.setattr(config, "ZoneInfo", load_zone)
+    monkeypatch.setattr(version_gate, "LAST_PLUGIN_VERSION_GATE", None)
+    monkeypatch.setattr(version_gate, "plugin_freshness_check", lookup)
+    monkeypatch.setattr(version_gate, "fetch_remote_plugin_manifest", lambda metadata: {"version": "2.0.1"})
+    monkeypatch.setattr(version_gate, "auto_update_packaged_plugin", replace_cache)
+    manifest = mock.Mock(return_value={})
+    skill = mock.Mock(return_value={"skill_cache_version": "2.0.0"})
+    installed = mock.Mock(return_value={"installed_plugin_version": "2.0.0"})
+    monkeypatch.setattr(version_gate, "plugin_install_metadata", manifest)
+    monkeypatch.setattr(version_gate, "current_skill_cache_metadata", skill)
+    monkeypatch.setattr(version_gate, "latest_installed_plugin_cache_metadata", installed)
+
+    result = version_gate.plugin_version_gate_check({"timezone": "Asia/Kathmandu"})
+    assert not rules.exists()
+    assert result is version_gate.LAST_PLUGIN_VERSION_GATE
+    assert result["status"] == result["result"] == expected and result["blocking"] is True
+    assert result["auto_update"]["rolled_back"] is (update_status == "FAIL")
+    assert result["local_version"] == result["skill_cache_version"] == "2.0.0"
+    assert result["remote_version"] == "2.0.1"
+    assert dt.datetime.fromisoformat(result["checked_at"]).utcoffset() == dt.timedelta(minutes=345)
+    manifest.assert_not_called()
+    skill.assert_called_once()
+    installed.assert_called_once()
+
+
+def test_gate_does_not_start_an_update_if_the_clock_cannot_be_loaded():
+    with mock.patch.object(version_gate, "local_now", side_effect=SystemExit("invalid timezone")), mock.patch.object(
+        version_gate, "plugin_freshness_check", side_effect=AssertionError("unexpected update")
+    ) as check:
+        with pytest.raises(SystemExit, match="invalid timezone"):
+            version_gate.plugin_version_gate_check()
+        check.assert_not_called()
 
 
 def test_member_installed_rpc_rejects_incomplete_and_duplicate_marketplaces() -> None:

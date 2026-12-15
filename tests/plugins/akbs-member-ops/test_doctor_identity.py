@@ -109,8 +109,22 @@ class DoctorIdentityTest(unittest.TestCase):
         for key in ("ranking_eligible", "daily_required", "weekly_required"):
             self.assertIs(identity[key], False)
         self.assertEqual(self.open.call_count, 1)
-        self.gate.assert_any_call(self.configuration, fetch=True, require=False)
-        self.gate.assert_any_call(self.configuration, fetch=True, require=True)
+        self.gate.assert_called_once_with(self.configuration, fetch=True, require=True)
+
+    def test_strict_doctor_preserves_the_first_update_result(self) -> None:
+        for status in ("UPDATED_RESTART_REQUIRED", "STALE"):
+            with self.subTest(status=status):
+                evidence = {"status": status, "blocking": True, "message": "upgrade: " + status}
+                self.gate = mock.Mock(side_effect=[evidence, AssertionError("second update from stale cache")])
+                result = self.run_doctor(check_remote=True)
+                self.gate.assert_called_once_with(self.configuration, fetch=True, require=True)
+                self.assertIs(result["plugin_freshness"], evidence)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertIn(evidence["message"], result["strict"]["errors"])
+
+    def test_optional_remote_check_stays_optional(self) -> None:
+        self.run_doctor(check_remote=True, strict=False)
+        self.gate.assert_called_once_with(self.configuration, fetch=True, require=False)
 
     def test_get_uses_only_alias_and_configured_api_base(self) -> None:
         with mock.patch.dict(os.environ, {
@@ -307,6 +321,7 @@ class DoctorIdentityTest(unittest.TestCase):
         )
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(self.open.call_count, 1)
+        self.gate.assert_called_once_with(self.configuration, fetch=True, require=True)
 
     def test_doctor_never_writes_local_configuration_or_artifacts(self) -> None:
         profile = self.home / "akbs-member-ops.toml"

@@ -10,6 +10,7 @@ from typing import Any
 
 from akbs_member_ops.knowledge.member import require_member_alias
 from akbs_member_ops.http_client import (
+    HttpErrorKind,
     failure_result,
     invalid_success_response,
     request_json,
@@ -24,22 +25,55 @@ def member_request_headers() -> dict[str, str]:
     }
 
 
+# Merge review only displays local hints. Report uploads intentionally keep
+# field-level diagnostics in the shared HTTP client.
+_MERGE_HINTS = {
+    "confirmation_not_found": "未找到这次确认，请刷新列表后使用最新确认单编号。",
+    "confirmation_member_mismatch": "该确认单不属于当前成员，请核对当前成员配置。",
+    "confirmation_not_pending": "这次确认已处理或替换，请刷新列表查看最新结果。",
+    "dispute_reason_required": "请填写异议理由或成员评估后再提交。",
+    "dispute_idempotency_conflict": "这次确认已提交过不同内容的异议，请刷新查看处理进展。",
+    "target_case_hash_conflict": "目标知识已变化，请等待管理员重新核对。",
+    "target_implementation_hash_conflict": "目标技术实现已变化，请等待管理员重新核对。",
+    "confirmation_not_actionable": "这次确认暂不能操作，请刷新状态，等待前一条完成或管理员复核。",
+    "merge_comparison_unavailable": "目标知识或比较依据不完整，请刷新；仍失败时联系管理员。",
+    "curation_confirmation_rejected": "这次确认未通过校验，请刷新；仍失败时联系管理员。",
+}
+
+
 def merge_api_error(exc: BaseException) -> str:
     failure = failure_result(exc)
-    summary = failure.safe_summary("merge confirmation API unavailable")
-    hint = {
-        "confirmation_not_found": "未找到这次确认，请刷新列表后使用最新确认单编号。",
-        "confirmation_member_mismatch": "该确认单不属于当前成员，请核对当前成员配置。",
-        "confirmation_not_pending": "这次确认已处理或替换，请刷新列表查看最新结果。",
-        "dispute_reason_required": "请填写异议理由或成员评估后再提交。",
-        "dispute_idempotency_conflict": "这次确认已提交过不同内容的异议，请刷新查看处理进展。",
-        "target_case_hash_conflict": "目标知识已变化，请等待管理员重新核对。",
-        "target_implementation_hash_conflict": "目标技术实现已变化，请等待管理员重新核对。",
-        "confirmation_not_actionable": "这次确认暂不能操作，请刷新状态，等待前一条完成或管理员复核。",
-        "merge_comparison_unavailable": "目标知识或比较依据不完整，请刷新；仍失败时联系管理员。",
-        "curation_confirmation_rejected": "这次确认未通过校验，请刷新；仍失败时联系管理员。",
-    }.get(failure.code)
-    return f"{summary}；{hint}" if hint else summary
+    status, code, kind = failure.status_code, failure.code, failure.kind
+    origin = f"HTTP {status}" if status else "client"
+    if not status and code == "transport_unavailable":
+        origin = "transport"
+        hint = "网络连接中断或超时。若已提交异议，请先刷新列表核对结果。"
+    elif not status and code == "invalid_success_response":
+        hint = "确认单响应未通过校验，请刷新列表核对最新状态。"
+    elif not status:
+        hint = "无法完成确认单请求，请检查本地成员配置。"
+    elif status >= 500:
+        hint = "确认服务暂不可用，请稍后刷新列表核对状态。"
+    elif status == 429:
+        hint = "请求过于频繁，请稍后再试。"
+    elif status in (401, 403):
+        hint = "当前身份或权限无法访问确认单，请核对成员配置。"
+    elif status == 404 and code == "not_found":
+        hint = _MERGE_HINTS["confirmation_not_found"]
+    elif code in _MERGE_HINTS:
+        kind = HttpErrorKind.BUSINESS
+        hint = _MERGE_HINTS[code]
+    elif not failure.request_id:
+        hint = "确认单响应格式异常，请刷新列表。若仍失败，请联系管理员。"
+    else:
+        hint = "确认单请求未完成，请刷新列表。若仍失败，请将错误码和请求号提供给管理员。"
+
+    fields = [origin, f"code={code}", f"kind={kind.value}"]
+    if failure.request_id:
+        fields.append(f"request_id={failure.request_id}")
+    if failure.legacy_fallback:
+        fields.append("legacy_fallback=true")
+    return f"{hint}（{' '.join(fields)}）"
 
 
 def _validate_typed_confirmation(

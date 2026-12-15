@@ -15,7 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = ROOT / "plugins/android-engineering-ops"
-PLUGIN_VERSION = json.loads((PLUGIN / ".codex-plugin/plugin.json").read_text())["version"]
+PLUGIN_VERSION = json.loads((PLUGIN / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
 LIB = PLUGIN / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
@@ -208,12 +208,16 @@ def test_one_shot_cleanup_tolerates_child_exit_after_poll(
     assert process.waited
 
 
-@pytest.mark.skipif(shutil.which("codex") is None, reason="Codex CLI is unavailable")
+# Resolve the real CLI before the autouse fixture prepends its test double.
+_REAL_CODEX = shutil.which("codex.exe" if os.name == "nt" else "codex")
+
+
+@pytest.mark.skipif(_REAL_CODEX is None, reason="Codex CLI is unavailable")
 def test_real_project_plugin_enablement_changes_installed_inventory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     home = tmp_path / "codex-home"
-    project = tmp_path / "project"
+    project = tmp_path / "project with spaces"
     neutral = tmp_path / "neutral"
     neutral.mkdir()
     (project / ".git").mkdir(parents=True)
@@ -243,7 +247,7 @@ def test_real_project_plugin_enablement_changes_installed_inventory(
     home.mkdir(exist_ok=True)
     (home / "config.toml").write_text(
         '[features]\nplugins = true\nremote_plugin = false\n'
-        f'[projects."{project}"]\ntrust_level = "trusted"\n',
+        f'[projects.{json.dumps(str(project.resolve()), ensure_ascii=False)}]\ntrust_level = "trusted"\n',
         encoding="utf-8",
     )
     project_config = project / ".codex/config.toml"
@@ -253,16 +257,12 @@ def test_real_project_plugin_enablement_changes_installed_inventory(
         encoding="utf-8",
     )
     monkeypatch.setenv("CODEX_HOME", str(home))
-    # The engineering test fixture shadows `codex` with a protocol fake;
-    # this integration check intentionally exercises the real local CLI.
-    real_codex = shutil.which(
-        "codex", path=os.pathsep.join(os.environ["PATH"].split(os.pathsep)[1:])
-    )
+    real_codex = _REAL_CODEX
     assert real_codex is not None
     baseline = subprocess.run(
         [real_codex, "plugin", "list", "--marketplace", "project-market", "--json"],
         cwd=project,
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         timeout=10,
     )
@@ -272,9 +272,11 @@ def test_real_project_plugin_enablement_changes_installed_inventory(
     observed = {row["name"]: row for row in in_project["installed"]}
     assert observed["android-framework-ops"]["enabled"] is True
     assert observed["android-engineering-ops"]["enabled"] is False
-    assert observed["android-engineering-ops"]["source"]["path"] == str(
-        project / "plugins/android-engineering-ops"
-    )
+    source = observed["android-engineering-ops"]["source"]
+    assert source["source"] == "local"
+    source_path = Path(source["path"])
+    assert source_path.is_absolute()
+    assert source_path.samefile(project / "plugins/android-engineering-ops")
     assert not ({"android-framework-ops", "android-engineering-ops"} & {
         row["name"] for row in outside["installed"]
     })

@@ -32,9 +32,16 @@ def test_change_workflow_keeps_ordered_engineering_gates() -> None:
         "akbs-patch-submit",
     ):
         assert skill in text
-    assert "AKBS search is an optional engineering integration" in text
-    assert "its absence must not block source" in text
-    assert "this is not a `validated` upload package" in text
+    search = " ".join(text.split("## Gate 2:", 1)[1].split("## Gate 3:", 1)[0].split())
+    assert "AKBS search is an optional engineering integration" in search
+    assert "its absence must not block source" in search
+    assert (
+        "A verified change may still use `validated` capture and normal submission "
+        "without a pre-change search record"
+    ) in search
+    assert "missing feature verification still stays local `draft` or `candidate`" in search
+    assert "Do not fabricate a receipt" in search
+    assert "capture requires genuine pre-change search evidence" not in search
     assert "current user task runs final acceptance" in text
 
 

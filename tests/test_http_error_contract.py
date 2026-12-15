@@ -267,6 +267,21 @@ def test_report_rejection_exposes_the_specific_reason_without_file_forwarding(me
     assert f"request_id={REQUEST_ID}" in visible
 
 
+def test_merge_confirmation_uses_local_hints_even_when_http_preserves_diagnostics() -> None:
+    from akbs_member_ops.knowledge.merge_confirmation.client import merge_api_error
+
+    message = "specific rejection text from server"
+    error = make_http_error(status=409, code="confirmation_not_pending", message=message)
+    request = urllib.request.Request("http://akbs.invalid/member/me/merge-confirmations/example")
+    with patch("urllib.request.urlopen", side_effect=error), pytest.raises(HttpClientFailure) as caught:
+        request_json(request, timeout=1)
+
+    output = merge_api_error(caught.value)
+    assert message not in output
+    assert "已处理或替换" in output and "code=confirmation_not_pending" in output
+    assert f"request_id={REQUEST_ID}" in output
+
+
 def make_synthetic_system_root(root: Path) -> Path:
     system_root = root / "synthetic-system"
     incoming_root = system_root / "contracts" / "incoming" / "v2"

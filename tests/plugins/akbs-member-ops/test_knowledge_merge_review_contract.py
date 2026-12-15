@@ -446,6 +446,122 @@ def test_merge_business_errors_have_fixed_safe_hints_and_keep_the_request_id(cod
     assert secret not in output
 
 
+@pytest.mark.parametrize("action", ["list", "detail", "target", "compare", "analyze", "dispute"])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_public_merge_errors_use_one_local_hint_and_never_resend(action, json_mode, capsys):
+    entry = review_entrypoint()
+    args = [action]
+    if action != "list":
+        args.extend(["--confirmation-id", "confirmation-example"])
+    if action == "dispute":
+        args.extend(["--send-dispute", "--dispute-reason", "成员明确提出异议"])
+    if json_mode:
+        args.append("--json")
+    request_id = "req_" + "2" * 32
+    envelope = {
+        "schema": "akbs-error-envelope-v1", "code": "confirmation_not_pending",
+        "request_id": request_id, "message": "server-message 已处理或替换",
+        "detail": "server-detail", "details": {"reason": "server-reason"},
+    }
+    error = urllib.error.HTTPError(
+        "http://akbs.example/confirmation", 409, "Conflict", {"X-Request-ID": request_id},
+        io.BytesIO(json.dumps(envelope).encode()),
+    )
+    with (
+        mock.patch.object(entry, "installed_plugin_family_status", return_value={"blocking": False}),
+        mock.patch.object(config, "member_api_base_url", return_value=("http://akbs.example", "fixture")),
+        mock.patch.object(client, "member_request_headers", return_value={"X-AKBS-User": "lincong"}),
+        mock.patch("urllib.request.urlopen", side_effect=error) as send,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        entry.main(args)
+
+    send.assert_called_once()
+    assert send.call_args.args[0].get_method() == ("POST" if action == "dispute" else "GET")
+    output = str(stopped.value)
+    assert output.count("已处理或替换") == 1
+    assert "server-" not in output and "unavailable" not in output
+    assert "HTTP 409" in output and "code=confirmation_not_pending" in output
+    assert f"request_id={request_id}" in output and "kind=business" in output
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("status,code,hint", [
+    (404, "not_found", "最新确认单编号"),
+    (403, "forbidden", "权限"),
+    (409, "unknown_business_code", "请求号"),
+    (429, "rate_limited", "稍后"),
+    (503, "service_unavailable", "服务暂不可用"),
+])
+def test_merge_error_fallbacks_never_echo_the_response(status, code, hint):
+    request_id = "req_" + "3" * 32
+    body = {
+        "schema": "akbs-error-envelope-v1", "code": code,
+        "request_id": request_id, "message": "ordinary server text",
+    }
+    error = urllib.error.HTTPError(
+        "http://akbs.example/confirmation", status, "error", {"X-Request-ID": request_id},
+        io.BytesIO(json.dumps(body).encode()),
+    )
+    output = client.merge_api_error(error)
+    assert hint in output and "ordinary server text" not in output
+    assert f"HTTP {status}" in output and f"code={code}" in output and request_id in output
+
+
+def test_merge_error_preserves_legacy_fallback_when_request_ids_disagree():
+    header_id, body_id = "req_" + "4" * 32, "req_" + "5" * 32
+    body = {
+        "schema": "akbs-error-envelope-v1", "code": "confirmation_member_mismatch",
+        "request_id": body_id, "message": "ordinary server text",
+    }
+    error = urllib.error.HTTPError(
+        "http://akbs.example/confirmation", 409, "Conflict", {"X-Request-ID": header_id},
+        io.BytesIO(json.dumps(body).encode()),
+    )
+    output = client.merge_api_error(error)
+    assert "legacy_fallback=true" in output and header_id in output
+    assert all(value not in output for value in (body_id, "ordinary server text", "不属于当前成员"))
+
+
+def test_merge_transport_error_warns_against_resubmitting_an_unverified_dispute():
+    output = client.merge_api_error(TimeoutError("local error text"))
+    assert "transport" in output and "code=transport_unavailable" in output
+    assert "网络" in output and "核对" in output and "local error text" not in output
+    assert "request_id=" not in output
+
+
+def test_missing_member_identity_stops_before_request_without_echoing_local_details(capsys):
+    args = cli.build_parser().parse_args(["--merge-confirmation", "list"])
+    with (
+        mock.patch.object(client, "require_member_alias", side_effect=ValueError("member_alias local detail")),
+        mock.patch("urllib.request.urlopen") as send,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        cli.handle_merge_confirmation_command(args)
+    send.assert_not_called()
+    assert "member_alias" in str(stopped.value) and "local detail" not in str(stopped.value)
+    assert capsys.readouterr() == ("", "")
+
+
+def test_wrong_dispute_receipt_is_not_success_and_does_not_trigger_a_retry(capsys):
+    args = cli.build_parser().parse_args([
+        "--merge-confirmation", "dispute", "--merge-confirmation-id", "confirmation-example",
+        "--dispute-reason", "请核对", "--send-dispute", "--json",
+    ])
+    with (
+        mock.patch.object(client, "member_merge_confirmations_url", return_value="http://akbs.example/dispute"),
+        mock.patch.object(client, "member_request_headers", return_value={"X-AKBS-User": "lincong"}),
+        mock.patch.object(client, "request_json", return_value={"confirmation_id": "wrong-id"}) as send,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        cli.handle_merge_confirmation_command(args)
+    send.assert_called_once()
+    output = str(stopped.value)
+    assert "响应未通过校验" in output and "code=invalid_success_response" in output
+    assert "wrong-id" not in output and "identity mismatch" not in output
+    assert capsys.readouterr() == ("", "")
+
+
 def test_public_list_forwards_page_two_to_the_existing_api(capsys) -> None:
     entry = review_entrypoint()
     response = {"page": 2, "page_size": 50, "total": 101, "items": [typed_payload("add_implementation")]}

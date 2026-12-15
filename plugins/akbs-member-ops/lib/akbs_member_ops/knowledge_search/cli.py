@@ -914,8 +914,8 @@ def handle_merge_confirmation_command(args: argparse.Namespace) -> int:
             raise SystemExit(f"unsupported merge confirmation action: {action}")
     except Exception as exc:
         if isinstance(exc, ValueError) and "member_alias" in str(exc):
-            raise SystemExit(str(exc))
-        raise SystemExit(merge_api_error(exc))
+            raise SystemExit("member_alias is required before a member API request") from None
+        raise SystemExit(merge_api_error(exc)) from None
 
     if args.json:
         print(json.dumps(output, ensure_ascii=False, indent=2, sort_keys=True))

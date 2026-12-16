@@ -1145,7 +1145,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="akbs-contract-gate-") as temporary:
             root = Path(temporary)
             env, runtimes = write_config(root)
-            member = probe_member_distribution(runtimes["akbs-member-ops"])
+            probe_member_distribution(runtimes["akbs-member-ops"])
             packages = generate_real_packages(root, env, runtimes)
             if args.mode == "client-only":
                 print(
@@ -1154,7 +1154,6 @@ def main() -> int:
                             "status": "PASS",
                             "contract": "incoming-v2-client",
                             "execution": "local-fixture-only",
-                            "member": member,
                             "packages": sorted(packages),
                         },
                         ensure_ascii=False,

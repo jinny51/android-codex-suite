@@ -56,6 +56,14 @@ python3 "scripts/akbs_patch_submit.py" --profile <member_alias> --prepare \
 python3 "scripts/akbs_patch_submit.py" --profile <member_alias> --submit-latest
 ```
 
+### 补丁归属日期
+
+普通提交按服务端首次成功接收的北京时间归入当天和当月。即使补丁早已制作，或只说“补交”而没有指定日期，也沿用这个默认规则。
+
+成员明确要求“补交到 2026 年 11 月 16 日”时，在 `--prepare` 或 `--upload` 命令中加上 `--backfill-date 2026-11-16`。日期不能晚于北京时间今天。这样在 12 月 4 日提交的补丁就归入 11 月 16 日，计入 11 月。
+
+`--date` 仍用于制包或查找待提交的原包。用 `--submit-latest` 提交和重试时保留原包的补交设置，无需再次传入日期。补资料不改变归属。
+
 需要修改源码或重新抓取时使用 `$android-patch-capture`，然后直接检查、准备或提交
 它生成的整个目录。不要手工拼 manifest。历史 `framework_change` 只读兼容；当前
 工具只写 `android_change`。普通成员上传后的管理员审核保持原流程；管理员本人提交按上面的管理通路连续处理，不制造一次自我确认。

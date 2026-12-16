@@ -60,7 +60,7 @@ The Linux/test35 AKBS service owns HTTP authentication, storage, active SQLite t
 - AI decisions for new knowledge or planned merge after queue admission.
 - Knowledge validity, applicability, confidence, and risk assessment.
 - Active SQLite read-only curation analysis and materialization plans.
-- Team aggregation and main-control operation.
+- Team aggregation and administrative coordination.
 
 ## Server-Only Behavior
 

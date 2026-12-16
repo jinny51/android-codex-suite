@@ -47,6 +47,7 @@ jinny-android-practices
 - 当前产品源码补丁材料默认由远端通道一步生成最新快照并原子打包，避免人工衔接命令导致快照仅因等待而过期；独立 App 的本地开发不套用这条补丁采集路径。
 - 旧配置、材料和合法历史 v1 包按声明只读；所有当前入站统一写入正式 v2 包。
 - `android-patch-capture` 生成逐仓 patch 和工程证据，`akbs-patch-submit` 据此构造、检查并提交唯一的 `knowledge-incoming-package/2/android_change` 包；七层分类由 `components[].layer` 记录。
+- Patch 默认按首次提交成功的北京时间计入当天和当月。只有成员明确指定补交日期时，才在 `--prepare` 或 `--upload` 时使用 `--backfill-date YYYY-MM-DD`。制包、采集或开发日期不改变归属。
 - Patch 的每份 diff 必须来自目标 Android 产品源码的 Git 仓。独立 App 源码保留在实际所属的 LincHub 个人或 SysPros 仓库，由现有 curation 自动流程读取已关联仓库的提交并整理知识；成员不额外提交 App 材料。已发布 App 可通过统一搜索读取用途、条件和准确 commit，按本人 LincHub 权限取得源码并显式反馈真实使用结果。七层只给合格的 Patch 分类，不能作为来源证明。
 - 管理员提交本人 Patch 时，成员 Skill 只复用本地准备和校验，由可用的本地 `akbs-curation-maintainer` 确认服务端权限与作者绑定，在同一会话连续提交、比较知识和完成正式沉淀判断；普通成员路径不变，仅制作或暂存不触发生产写。
 
@@ -171,8 +172,18 @@ profile 只能选择已经存在的 AKBS profile，不能凭空生成身份。�
 服务端合同兼容：
 
 ```bash
-python3 /home/jinny/akbs/maintainer/scripts/run_akbs_validation.py \
-  plugin-full --akbs-root /home/jinny/akbs --allow-dirty
+cd /home/test35/akbs/workspace
+python3 -B maintainer/scripts/run_akbs_validation.py plugin-full \
+  --akbs-root "$PWD" --workspace-id "${AKBS_PLUGIN_WORKSPACE_ID:?}"
+```
+
+在 test35 上使用登记的插件工作区 ID。发布前、还原后，另从已核验的当前工具目录对实际
+解压的成员插件运行独立检查。成员插件根目录须直接包含 `.codex-plugin/plugin.json`。
+组件查新使用隔离清单，提交只截取测试包，不连接业务服务或更改用户安装。
+
+```bash
+python3 -B "${AKBS_PLUGIN_TOOL_ROOT:?}/scripts/validate_incoming_contract_gate.py" \
+  --distribution-root "${AKBS_MEMBER_DISTRIBUTION:?}"
 ```
 
 每个公开 Skill 都必须同时存在：

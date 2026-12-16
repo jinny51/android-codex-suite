@@ -4,11 +4,15 @@
 
 The member Skill and the server share the same incoming v2 schema, three golden manifests, public reason-code contract, and `akbs-error-envelope-v1` schema. The member Skill owns package completeness before upload; the server independently repeats the deterministic contract only as a final safety boundary and never repairs or re-authors a package. The plugin mirror and its exact content-digest compatibility pin live in `contracts/incoming/v2/` at the marketplace repository root. The recorded system Git commit is audit provenance only: an unrelated server commit with identical contract/schema/fixture bytes remains compatible, while any public-contract, reason-code, schema, fixture, or error-envelope digest drift fails closed. Production plugin code and server runtime code do not import each other.
 
-Before publishing an incoming-contract change on WSL, run:
+Run the local client check from a registered plugin worktree on test35. For an
+authorized cross-repository pilot, use the registered system source root and
+the approved isolated test runtime. Supply its SSH host and Python path explicitly.
 
 ```bash
-python3 scripts/validate_incoming_contract_gate.py \
-  --system-root /home/jinny/akbs/linux/system
+python3 -B scripts/validate_incoming_contract_gate.py --mode client-only
+python3 -B scripts/validate_incoming_contract_gate.py --mode remote-pilot \
+  --system-root "${AKBS_SYSTEM_WORKTREE:?}" --server-host "${AKBS_TEST_HOST:?}" \
+  --server-runtime-root "${AKBS_TEST_SYSTEM_ROOT:?}" --server-python-path "${AKBS_TEST_PYTHONPATH:?}"
 ```
 
 The gate uses the real member CLI to build daily, weekly and one complete patch package, plus an isolated same-package queue information completion. It checks positive paths, rejects legacy package shapes, and proves rejected requests leave package, queue, asset, envelope and upload storage unchanged. Local completeness is the primary packaging decision; the server acceptance check is an independent fail-safe, not a second package-authoring pipeline.

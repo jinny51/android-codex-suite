@@ -29,6 +29,31 @@ from akbs_member_ops.knowledge_search import config as search_config  # noqa: E4
 from akbs_member_ops.member import profile as member_profile  # noqa: E402
 
 
+@pytest.mark.parametrize(("manifest", "expected", "message"), [
+    ({"version": "3.0.0"}, "UNKNOWN", "名称"),
+    ({"name": "android-engineering-ops", "version": "3.0.0"}, "UNKNOWN", "名称"),
+    ({"name": "android-engineering-ops", "version": "2.0.0"}, "UNKNOWN", "名称"),
+    ({"name": "akbs-member-ops"}, "UNKNOWN", "版本号"),
+    ({"name": "akbs-member-ops", "version": ""}, "UNKNOWN", "版本号"),
+    ({"name": "akbs-member-ops", "version": "v2.0.0"}, "UNKNOWN", "版本号"),
+    ({"name": "akbs-member-ops", "version": 2}, "UNKNOWN", "版本号"),
+    ({"name": "akbs-member-ops", "version": "1.9.9"}, "LOCAL_AHEAD", "领先远端"),
+    ({"name": "akbs-member-ops", "version": "2.0.0"}, "PASS", "已是当前远端版本"),
+])
+def test_release_identity_and_version_before_install(manifest, expected, message):
+    with mock.patch.object(version_gate, "latest_installed_plugin_cache_metadata", return_value={}), mock.patch.object(
+        version_gate, "current_skill_cache_metadata", return_value={}
+    ), mock.patch.object(version_gate, "fetch_remote_plugin_manifest", return_value=manifest), mock.patch.object(
+        version_gate, "auto_update_packaged_plugin"
+    ) as install:
+        result = version_gate.packaged_plugin_freshness({"plugin_version": "2.0.0"}, True, True)
+    assert result["status"] == expected
+    assert result["blocking"] is (expected == "UNKNOWN")
+    assert message in result["message"]
+    assert result.get("reason") != "remote_transport_unavailable"
+    install.assert_not_called()
+
+
 @pytest.mark.parametrize(("failure", "transport"), [
     (TimeoutError("timeout"), True),
     (ConnectionError("offline"), True),
@@ -89,7 +114,7 @@ def test_packaged_gate_survives_removal_of_the_running_cache(tmp_path, monkeypat
     monkeypatch.setattr(config, "ZoneInfo", load_zone)
     monkeypatch.setattr(version_gate, "LAST_PLUGIN_VERSION_GATE", None)
     monkeypatch.setattr(version_gate, "plugin_freshness_check", lookup)
-    monkeypatch.setattr(version_gate, "fetch_remote_plugin_manifest", lambda metadata: {"version": "2.0.1"})
+    monkeypatch.setattr(version_gate, "fetch_remote_plugin_manifest", lambda metadata: {"name": "akbs-member-ops", "version": "2.0.1"})
     monkeypatch.setattr(version_gate, "auto_update_packaged_plugin", replace_cache)
     manifest = mock.Mock(return_value={})
     skill = mock.Mock(return_value={"skill_cache_version": "2.0.0"})
@@ -604,7 +629,7 @@ class InstalledPluginAuthorityTest(unittest.TestCase):
             ) as inventory, mock.patch.object(
                 version_gate, "run", return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="not a git checkout")
             ), mock.patch.object(
-                version_gate, "fetch_remote_plugin_manifest", return_value={"version": "2.0.0"}
+                version_gate, "fetch_remote_plugin_manifest", return_value={"name": "akbs-member-ops", "version": "2.0.0"}
             ) as remote, mock.patch.object(
                 version_gate, "_active_target_binding", wraps=version_gate._active_target_binding
             ) as binding, mock.patch.object(
@@ -630,7 +655,7 @@ class InstalledPluginAuthorityTest(unittest.TestCase):
 
                 def change_during_lookup(*_args, **_kwargs):
                     (execution / "changed.txt").write_text("changed during lookup", encoding="utf-8")
-                    return {"version": "2.0.0"}
+                    return {"name": "akbs-member-ops", "version": "2.0.0"}
 
                 remote.side_effect = change_during_lookup
                 third = version_gate.plugin_version_gate_check(fetch=True, require=True)
@@ -649,7 +674,7 @@ class InstalledPluginAuthorityTest(unittest.TestCase):
 
                 def disable_during_lookup(*_args, **_kwargs):
                     inventory.return_value = {"installed": []}
-                    return {"version": "2.0.0"}
+                    return {"name": "akbs-member-ops", "version": "2.0.0"}
 
                 remote.side_effect = disable_during_lookup
                 disabled = version_gate.plugin_version_gate_check(fetch=True, require=True)
@@ -1097,7 +1122,7 @@ class InstalledPluginAuthorityTest(unittest.TestCase):
         with mock.patch.object(version_gate, "latest_installed_plugin_cache_metadata", return_value={}), mock.patch.object(
             version_gate, "current_skill_cache_metadata", return_value={}
         ), mock.patch.object(
-            version_gate, "fetch_remote_plugin_manifest", return_value={"version": "2.0.2"}
+            version_gate, "fetch_remote_plugin_manifest", return_value={"name": "akbs-member-ops", "version": "2.0.2"}
         ), mock.patch.object(
             version_gate,
             "auto_update_packaged_plugin",

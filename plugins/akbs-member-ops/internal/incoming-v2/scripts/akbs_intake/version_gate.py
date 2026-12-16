@@ -1027,6 +1027,8 @@ def packaged_plugin_freshness(
         return payload
     if not fetch:
         return payload
+    if metadata.get("plugin_name", TARGET_MEMBER_PLUGIN) != TARGET_MEMBER_PLUGIN:
+        return plugin_update_unknown("当前插件身份不匹配，已取消查新和安装。", require)
     try:
         remote_manifest = fetch_remote_plugin_manifest(metadata)
     except Exception as exc:
@@ -1034,12 +1036,15 @@ def packaged_plugin_freshness(
         if _plugin_update.manifest_transport_unavailable(exc):
             result["reason"] = "remote_transport_unavailable"
         return result
-    remote_version = str(remote_manifest.get("version") or "")
+    if not isinstance(remote_manifest, dict) or remote_manifest.get("name") != TARGET_MEMBER_PLUGIN:
+        return plugin_update_unknown("远端清单缺少成员插件名称或名称不匹配，无法确认版本，未安装。", require)
+    remote_version = remote_manifest.get("version")
+    if not isinstance(remote_version, str) or not PLUGIN_VERSION_RE.fullmatch(remote_version):
+        return plugin_update_unknown("远端插件清单缺少有效版本号，无法确认版本，未安装。", require)
     payload["remote_version"] = remote_version
     payload["remote_plugin_version"] = remote_version
-    if remote_version and not PLUGIN_VERSION_RE.fullmatch(remote_version):
-        return plugin_update_unknown("远端插件版本格式非法，不能确认是否有更新。", require)
-    if remote_version and compare_versions(local_version, remote_version) < 0:
+    comparison = compare_versions(local_version, remote_version)
+    if comparison < 0:
         auto_update = auto_update_packaged_plugin(
             str(metadata.get("plugin_name") or "akbs-member-ops"), expected_version=remote_version,
         )
@@ -1077,16 +1082,13 @@ def packaged_plugin_freshness(
                 ),
             }
         )
-    elif remote_version:
-        payload["message"] = "插件缓存版本已是当前远端版本。"
-    else:
+    elif comparison > 0:
         payload.update(
-            {
-                "status": "UNKNOWN",
-                "blocking": require,
-                "message": "远端插件清单缺少版本号，不能确认是否有更新。",
-            }
+            status="LOCAL_AHEAD",
+            message=f"当前成员插件 {local_version} 领先远端版本 {remote_version}，保留本地版本。",
         )
+    else:
+        payload["message"] = "插件缓存版本已是当前远端版本。"
     return payload
 
 

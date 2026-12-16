@@ -1080,6 +1080,20 @@ def retarget_member(package: Path, manifest: dict[str, Any], member: str, run_id
     set_nested_json(package, display, lambda value: value.setdefault("payload", {}).update(member_alias=member, member_name=member))
 
 
+def probe_member_distribution(member: Path) -> dict[str, Any]:
+    """Run trusted checks outside the payload, against an extracted installation."""
+    probe = SCRIPTS_ROOT / "member_distribution_contract.py"
+    with tempfile.TemporaryDirectory(prefix="akbs-member-check-") as temp:
+        root = Path(temp).resolve()
+        env = {k: os.environ[k] for k in ("PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "WINDIR") if k in os.environ}
+        env.update(
+            PYTHONUTF8="1", PYTHONTZPATH="", HOME=str(root), USERPROFILE=str(root), TMPDIR=str(root),
+            TEMP=str(root), TMP=str(root), CODEX_HOME=str(root / "empty-home"),
+            GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
+        )
+        return run_json([sys.executable, "-B", "-S", str(probe), str(member.resolve())], root, env)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate the stable incoming v2 contract.")
     parser.add_argument(
@@ -1098,7 +1112,14 @@ def main() -> int:
     )
     parser.add_argument("--server-packages-root", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--plugin-suite-root", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--distribution-root", type=Path, help="Only probe one extracted akbs-member-ops directory")
     args = parser.parse_args()
+    if args.distribution_root:
+        if args.mode != "client-only" or args.server_packages_root or args.system_root or args.plugin_suite_root:
+            parser.error("--distribution-root cannot be combined with server validation")
+        member = probe_member_distribution(args.distribution_root)
+        print(json.dumps({"status": "PASS", "member": member}, sort_keys=True))
+        return 0
     if (REPO_ROOT / ".git").exists():
         from validator_hygiene import repository_cleanup
 
@@ -1124,6 +1145,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="akbs-contract-gate-") as temporary:
             root = Path(temporary)
             env, runtimes = write_config(root)
+            member = probe_member_distribution(runtimes["akbs-member-ops"])
             packages = generate_real_packages(root, env, runtimes)
             if args.mode == "client-only":
                 print(
@@ -1132,6 +1154,7 @@ def main() -> int:
                             "status": "PASS",
                             "contract": "incoming-v2-client",
                             "execution": "local-fixture-only",
+                            "member": member,
                             "packages": sorted(packages),
                         },
                         ensure_ascii=False,

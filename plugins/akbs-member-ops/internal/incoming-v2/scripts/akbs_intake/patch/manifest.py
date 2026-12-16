@@ -172,6 +172,7 @@ def android_change_manifest(
     patch_view_path: str,
     evidence_paths: list[str],
     related_report_run_ids: list[str] | None = None,
+    patch_attribution_date: dt.date | None = None,
 ) -> dict[str, Any]:
     manifest: dict[str, Any] = {
         "schema": "knowledge-incoming-package",
@@ -202,6 +203,8 @@ def android_change_manifest(
         },
         "components": components,
     }
+    if patch_attribution_date is not None:
+        manifest["patch_attribution_date"] = patch_attribution_date.isoformat()
     if related_report_run_ids:
         manifest["related_report_run_ids"] = related_report_run_ids
     return manifest

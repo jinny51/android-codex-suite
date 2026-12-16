@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import datetime as dt
 import hashlib
 import json
 from pathlib import Path
@@ -115,6 +116,20 @@ class PatchAIFactsValidationContext:
     modified_files: list[str]
 
 
+def parse_patch_attribution_date(value: object) -> dt.date:
+    """Only a separately declared backfill date can override the server receipt."""
+    try:
+        day = dt.date.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        day = None
+    if day is None or day.isoformat() != value:
+        raise ValueError("补交日期必须是有效的 YYYY-MM-DD 日期")
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
+    if day > today:
+        raise ValueError("补交日期不能晚于北京时间今天")
+    return day
+
+
 def validate_android_change_manifest_and_files(
     *,
     package_dir: Path,
@@ -139,6 +154,11 @@ def validate_android_change_manifest_and_files(
         errors.append(f"android_change platform 非法: {manifest_platform}；只能使用 mtk/rk/unisoc/unknown")
     if manifest_android_version and not is_valid_android_version_value(manifest_android_version):
         errors.append(f"android_change android_version 非法: {manifest_android_version}")
+    if "patch_attribution_date" in manifest:
+        try:
+            parse_patch_attribution_date(manifest["patch_attribution_date"])
+        except ValueError as exc:
+            errors.append(f"manifest.patch_attribution_date {exc}")
     if "maturity" in manifest:
         errors.append("android_change manifest 不允许使用 maturity；请使用 package_status")
 

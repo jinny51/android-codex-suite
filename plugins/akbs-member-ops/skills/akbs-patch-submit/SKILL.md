@@ -71,6 +71,22 @@ python3 "scripts/akbs_patch_submit.py" --profile <member_alias> --prepare \
   --status validated
 ```
 
+### Patch attribution date
+
+By default the calendar, statistics and scoring use the Beijing day and month
+of the first successful server receipt. Leave the backfill date unset even for
+older code, earlier captures or a request to “补交” without a specific date.
+`--date` selects a local package date. It carries no attribution instruction.
+
+Only when the member explicitly specifies the target day, add
+`--backfill-date YYYY-MM-DD` to `--prepare` or `--upload`. For example,
+“补交到 2026 年 11 月 16 日” uses `--backfill-date 2026-11-16`. The day
+must exist and cannot be later than today in Beijing. This adds
+`manifest.patch_attribution_date` and preserves the package date and identity.
+Use the unchanged package for `--submit-latest` and retries. Never add or
+replace its date during validation, submission of a prepared package or
+information completion.
+
 The capture already carries every patch's layer. Ordinary member submissions use
 `current_codex_skill`. Manual/historical imports are local preparation for the
 existing authenticated administrator submission route, not member upload options.

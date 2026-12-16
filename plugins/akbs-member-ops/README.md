@@ -1,6 +1,6 @@
 # AKBS Member Ops
 
-Standalone AKBS member plugin, version 2.3.36. It owns member setup, knowledge
+Standalone AKBS member plugin, version 2.3.37. It owns member setup, knowledge
 search and merge review, personal daily/weekly reports, independent document
 submission, and Android change package handling without depending on the engineering or optional practices
 plugins at runtime.
@@ -93,6 +93,11 @@ same product-source boundary.
 Historical `knowledge-incoming-package/1/framework_change` archives remain readable
 without rewriting their bytes. Current tools do not create or submit that legacy kind.
 
+Patch statistics and scoring use the first successful server receipt in Beijing
+time. Use `--backfill-date YYYY-MM-DD` during preparation or direct upload only
+when the member explicitly designates that day. `--date` keeps its local package
+and lookup semantics. Retries preserve the original attribution.
+
 For an administrator's own Patch submission, local prepare/validate is reused,
 while the available local `akbs-curation-maintainer` verifies the server-bound
 administrator and author, then submits and continues the knowledge decision in
@@ -107,6 +112,13 @@ the same `shared/codex_plugin_update.py` source packaged in the engineering plug
 Business triggers and member configuration/package handling remain unchanged; neither
 plugin needs the other installed to update itself. An update changes files on disk,
 not Skill instructions already loaded into a Codex session.
+
+The remote manifest must identify `akbs-member-ops` and supply a valid version.
+A missing or mismatched name or invalid version yields `UNKNOWN` without an install.
+A newer local cache yields `LOCAL_AHEAD` and stays in place. Matching versions
+yield `PASS`. Only a newer verified release may trigger an update. An unsuccessful
+update remains blocking (`STALE`). An unavailable network leaves the remote
+version unconfirmed and follows the existing operation-specific offline policy.
 
 Doctor and business gates query Codex's `plugin/installed` app-server inventory for
 the current working directory as the authority for the unique active install.

@@ -526,6 +526,7 @@ def validate_incoming_package(package_dir: Path, manifest: dict[str, Any]) -> di
 
 
 from akbs_intake.patch.validation import (  # noqa: E402
+    parse_patch_attribution_date,
     validate_android_change_manifest_and_files,
     validate_android_change_structure,
     validate_framework_function_scope,
@@ -582,6 +583,7 @@ def prepare_patch_package(
     android_version_override: str = "",
     workflow_contract: str = "",
     component_layer: str = "",
+    patch_attribution_date: dt.date | None = None,
 ) -> Path:
     return build_patch_package(
         date,
@@ -598,6 +600,7 @@ def prepare_patch_package(
         android_version_override=android_version_override,
         workflow_contract_override=workflow_contract,
         component_layer=component_layer,
+        patch_attribution_date=patch_attribution_date,
         incoming_schema_version=INCOMING_SCHEMA_VERSION,
         framework_optional_evidence_kinds=FRAMEWORK_OPTIONAL_EVIDENCE_KINDS,
         validate_package_fn=validate_package,
@@ -680,13 +683,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     for report_type in ("daily", "weekly", "patch"):
         sub = subparsers.add_parser(report_type)
         sub.set_defaults(report_type=report_type)
-        sub.add_argument("--date", help="YYYY-MM-DD, defaults to today")
+        sub.add_argument("--date", help=(
+            "package or pending lookup date, not the backfill date (YYYY-MM-DD)"
+            if report_type == "patch" else "YYYY-MM-DD, defaults to today"
+        ))
         sub.add_argument("--run-id", help=(
             "override run id, format YYYYMMDD-HHMMSS[-suffix]; with patch --submit-latest, select that exact pending package"
             if report_type == "patch" else "override run id, format YYYYMMDD-HHMMSS[-suffix]"
         ))
         sub.add_argument("--schema-version", choices=[INCOMING_SCHEMA_VERSION], default="", help="incoming package schema version")
         if report_type == "patch":
+            sub.add_argument(
+                "--backfill-date", metavar="YYYY-MM-DD", action="append",
+                help="explicit Patch attribution date for --prepare or --upload only (default: first receipt in Beijing)",
+            )
             sub.add_argument("--patch", dest="patches", action="append", default=[], help="explicit manual_import/historical_import patch file; repeatable")
             sub.add_argument("--patch-package", dest="patch_packages", action="append", default=[], help="explicit remote capture package under the Codex artifacts root; repeatable")
             sub.add_argument("--project", default="unknown", help="project name for android_change incoming")
@@ -745,7 +755,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                 metavar="RESPONSE_JSON",
                 help="submit text, fields, or non-patch attachments to the existing patch package",
             )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.command == "patch" and args.backfill_date is not None:
+        if not (args.prepare or args.upload):
+            parser.error("--backfill-date 仅用于 --prepare 或 --upload。重试和补资料沿用原包归属。")
+        if len(args.backfill_date) != 1:
+            parser.error("只能指定一个 --backfill-date 补交日期")
+        try:
+            args.backfill_date = parse_patch_attribution_date(args.backfill_date[0])
+        except ValueError as exc:
+            parser.error(f"--backfill-date {exc}")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -872,6 +892,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.android_version,
                 args.workflow_contract,
                 args.component_layer,
+                patch_attribution_date=args.backfill_date,
             )
         else:
             package_dir = prepare_report_from_args(
@@ -906,6 +927,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.android_version,
                 args.workflow_contract,
                 args.component_layer,
+                patch_attribution_date=args.backfill_date,
             )
         else:
             package_dir = prepare_report_from_args(

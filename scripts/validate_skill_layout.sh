@@ -40,6 +40,8 @@ PY
 validate_manifest_skill_layout() {
   local failed=0
   local manifest plugin skill actual missing extra
+  # Keep standalone validation consistent with the release gate.
+  python3 "$repo_root/scripts/validate_active_plugin_topology.py"
 
   for manifest in "$repo_root"/manifests/*.toml; do
     plugin="$(basename "$manifest" .toml)"
@@ -59,6 +61,9 @@ validate_manifest_skill_layout() {
 
     while IFS= read -r actual; do
       [[ -n "$actual" ]] || continue
+      if [[ "$plugin" == "akbs-member-ops" && "$actual" =~ ^akbs-(report|curation|plugin|admin)- ]]; then
+        continue  # Validated from the extension's own metadata above.
+      fi
       if ! awk -F'"' '/^name = "/ {print $2}' "$manifest" | grep -Fxq "$actual"; then
         echo "skill \`$actual\` exists in $plugin but is not listed in manifests/$plugin.toml" >&2
         failed=1

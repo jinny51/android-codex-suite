@@ -226,3 +226,37 @@ def test_removed_runtime_is_physically_absent() -> None:
     assert not (
         ROOT / "plugins/jinny-android-practices/skills/jinny-android-execution-policy"
     ).exists()
+
+
+@pytest.mark.parametrize("role", ["report", "curation", "plugin", "admin"])
+def test_member_extension_is_self_describing_and_cannot_replace_builtins(private_catalog, role):
+    module, root = private_catalog
+    name = f"akbs-{role}-audit-summary"
+    folder = root / "plugins/akbs-member-ops/skills" / name
+    (folder / "agents").mkdir(parents=True)
+    (folder / "agents/openai.yaml").write_text(f"default_prompt: \u0024{name}\n", encoding="utf-8")
+    doc = root / "docs/skills/akbs-member-ops" / name / "README.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("Audit summary", encoding="utf-8")
+    entry = folder / "SKILL.md"
+    ok = f"---\nname: {name}\ndescription: Summarize local results\n---\nRun preflight-install-family and require status=PASS before reading selected artifacts.\n"
+    entry.write_text(ok, encoding="utf-8")
+    module.validate_plugins()
+    for bad in (ok.replace(name, "akbs-member-setup"), ok.replace("status=PASS", ""),
+                ok.replace("description:", f"name: {name}\ndescription:")):
+        entry.write_text(bad, encoding="utf-8")
+        with pytest.raises(module.TopologyError):
+            module.validate_plugins()
+    entry.write_text(ok, encoding="utf-8")
+    (folder.parent / "akbs-member-setup/SKILL.md").unlink()
+    with pytest.raises(module.TopologyError):
+        module.validate_plugins()
+
+
+@pytest.mark.parametrize("name", ["akbs-fake-audit", "akbs-report-", "akbs-curation-maintainer",
+                                  "akbs-plugin-maintainer", "akbs-report-evil--sibling"])
+def test_invalid_member_namespace_is_rejected(private_catalog, name):
+    module, root = private_catalog
+    (root / "plugins/akbs-member-ops/skills" / name).mkdir()
+    with pytest.raises(module.TopologyError, match="namespace"):
+        module.validate_plugins()

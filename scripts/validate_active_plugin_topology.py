@@ -22,7 +22,7 @@ PACKAGE_SCHEMA = ROOT / "contracts/incoming/v2/knowledge-incoming-package.schema
 PACKAGE_FIXTURE = ROOT / "contracts/incoming/v2/fixtures/patch.manifest.json"
 EXPECTED = {
     "akbs-member-ops": {
-        "version": "2.3.37",
+        "version": "2.3.38",
         "skills": {
             "akbs-member-setup", "akbs-knowledge-search",
             "akbs-knowledge-merge-review", "akbs-daily-report",
@@ -183,6 +183,41 @@ def validate_plugin_metadata(plugin: dict[str, Any], root: Path) -> None:
             local_path(root, path, "interface.screenshots", directory=False)
 
 
+MEMBER_EXTENSION = re.compile(r"akbs-(report|curation|plugin|admin)-[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+
+
+def member_extensions(root: Path) -> set[str]:
+    """The fixed manifest pins built-ins. Each optional Skill describes itself."""
+    builtins = EXPECTED["akbs-member-ops"]["skills"]
+    reserved = {"akbs-plugin-maintainer", "akbs-curation-maintainer"}
+    result = set()
+    for folder in (root / "skills").iterdir():
+        if folder.is_symlink():
+            raise TopologyError(f"linked Skill directory: {folder.name}")
+        if not folder.is_dir() or folder.name in builtins:
+            continue
+        name = folder.name
+        if name in reserved or len(name) > 64 or not MEMBER_EXTENSION.fullmatch(name):
+            raise TopologyError(f"unexpected member Skill namespace: {name}")
+        if any(path.is_symlink() for path in folder.rglob("*")):
+            raise TopologyError(f"linked extension content: {name}")
+        entry = folder / "SKILL.md"
+        if not entry.is_file():
+            raise TopologyError(f"missing extension entry: {name}")
+        header = re.fullmatch(r"---\n(.*?)\n---\n(.+)", entry.read_text(encoding="utf-8"), re.S)
+        if not header or not header[2].strip():
+            raise TopologyError(f"invalid extension instructions: {name}")
+        # Deliberately small frontmatter grammar, no aliases, duplicate keys or nested YAML.
+        fields = header[1].splitlines()
+        if len(fields) != 2 or fields[0] != "name: " + name or not re.fullmatch(
+                r"description: [^!&*{}\[\]#|>@\x60\s].*", fields[1]):
+            raise TopologyError(f"invalid extension metadata: {name}")
+        if "preflight-install-family" not in header[2] or "status=PASS" not in header[2]:
+            raise TopologyError(f"missing installation-family preflight: {name}")
+        result.add(name)
+    return result
+
+
 def validate_plugins() -> None:
     marketplace = load(ROOT / ".agents/plugins/marketplace.json")
     text(marketplace.get("name"), "marketplace.name")
@@ -227,9 +262,10 @@ def validate_plugins() -> None:
         if plugin.get("skills") != "./skills/":
             raise TopologyError(f"plugin skills root differs: {plugin_id}")
         actual = {path.parent.name for path in (root / "skills").glob("*/SKILL.md")}
-        if actual != expected["skills"]:
+        extra = member_extensions(root) if plugin_id == "akbs-member-ops" else set()
+        if actual != expected["skills"] | extra:
             raise TopologyError(f"plugin Skill set differs: {plugin_id}: {sorted(actual)}")
-        if manifest_skills(ROOT / "manifests" / f"{plugin_id}.toml") != actual:
+        if manifest_skills(ROOT / "manifests" / f"{plugin_id}.toml") != expected["skills"]:
             raise TopologyError(f"Skill manifest differs: {plugin_id}")
         for name in actual:
             skill_root = root / "skills" / name

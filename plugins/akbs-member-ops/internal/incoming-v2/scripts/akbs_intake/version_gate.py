@@ -4,6 +4,7 @@ import datetime as dt
 import json
 import hashlib
 import os
+import re
 import select
 import shlex
 import stat
@@ -46,6 +47,9 @@ LEGACY_INSTALL_FAMILY = {"android-framework-ops", "android-wsl-ops", "android-ma
 TARGET_MEMBER_PLUGIN = "akbs-member-ops"
 TARGET_MARKETPLACE = "android-codex-suite"
 PLUGIN_VERSION_RE = _plugin_update.PLUGIN_VERSION_RE
+# Keep the general parser for historical metadata. Automatic updates use
+# the same stable release boundary as Android Engineering Ops.
+STABLE_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 MAX_PLUGIN_MANIFEST_BYTES = 1024 * 1024
 INSTALLED_INVENTORY_TIMEOUT_SECONDS = 15
 MAX_RPC_LINE_BYTES = 8 * 1024 * 1024
@@ -1008,10 +1012,10 @@ def packaged_plugin_freshness(
             }
         )
         return payload
-    if not local_version or not PLUGIN_VERSION_RE.fullmatch(local_version):
+    if not local_version or not STABLE_VERSION_RE.fullmatch(local_version):
         return plugin_update_unknown("无法读取严格插件缓存版本，不能确认是否有更新。", require)
     installed_version = str(payload.get("installed_plugin_version") or "")
-    if installed_version and not PLUGIN_VERSION_RE.fullmatch(installed_version):
+    if installed_version and not STABLE_VERSION_RE.fullmatch(installed_version):
         return plugin_update_unknown("Codex active 插件版本格式非法，不能确认是否有更新。", True)
     if installed_version and compare_versions(local_version, installed_version) < 0:
         payload.update(
@@ -1039,7 +1043,7 @@ def packaged_plugin_freshness(
     if not isinstance(remote_manifest, dict) or remote_manifest.get("name") != TARGET_MEMBER_PLUGIN:
         return plugin_update_unknown("远端清单缺少成员插件名称或名称不匹配，无法确认版本，未安装。", require)
     remote_version = remote_manifest.get("version")
-    if not isinstance(remote_version, str) or not PLUGIN_VERSION_RE.fullmatch(remote_version):
+    if not isinstance(remote_version, str) or not STABLE_VERSION_RE.fullmatch(remote_version):
         return plugin_update_unknown("远端插件清单缺少有效版本号，无法确认版本，未安装。", require)
     payload["remote_version"] = remote_version
     payload["remote_plugin_version"] = remote_version
@@ -1050,7 +1054,7 @@ def packaged_plugin_freshness(
         )
         if auto_update.get("status") == "PASS":
             actual_version = str(auto_update.get("installed_plugin_version") or "")
-            if not PLUGIN_VERSION_RE.fullmatch(actual_version) or compare_versions(actual_version, remote_version) < 0:
+            if not STABLE_VERSION_RE.fullmatch(actual_version) or compare_versions(actual_version, remote_version) < 0:
                 auto_update = {
                     **auto_update,
                     "status": "FAIL",
